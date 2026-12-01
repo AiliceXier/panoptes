@@ -56,9 +56,10 @@ void camera_run(void)
     uint32_t session = esp_random(), id = 0;
     int64_t pause_until = 0;
     int quality = camera.jpeg_quality;
-    uint16_t mv = 0;
-    int64_t report = 0;
-    unsigned sent = 0, dropped = 0;
+    uint16_t mv = battery_read_mv();
+    int64_t report = esp_timer_get_time(), last_sent_id = -1;
+    unsigned sent = 0, dropped = 0, last_length = 0;
+    unsigned report_sent = 0, report_bytes = 0;
     for (;;) {
         int64_t start = esp_timer_get_time();
         uint8_t command;
@@ -72,32 +73,43 @@ void camera_run(void)
         }
         camera_fb_t *fb = esp_camera_fb_get();
         size_t len = fb ? fb->len : 0;
-        bool valid = fb && fb->format == PIXFORMAT_JPEG && fb->width == VIDEO_W && fb->height == VIDEO_H &&
-                     len >= 4 && len <= MAX_JPEG && fb->buf[0] == 0xff && fb->buf[1] == 0xd8;
-        if (valid) {
-#ifdef CONFIG_A3_FHSS
-            radio_tune(radio_channel(id));
-#endif
+        bool jpeg = fb && fb->format == PIXFORMAT_JPEG && fb->width == VIDEO_W && fb->height == VIDEO_H &&
+                    len >= 4 && fb->buf[0] == 0xff && fb->buf[1] == 0xd8;
+        bool transmitted = false;
+        if (jpeg && len <= MAX_JPEG) {
             if (!pause_until) {
-                if (send_frame(fb, session, id, mv)) sent++;
-                else dropped++;
+#ifdef CONFIG_A3_FHSS
+                radio_tune(radio_channel(id));
+#endif
+                transmitted = send_frame(fb, session, id, mv);
+                if (transmitted) {
+                    last_sent_id = id;
+                    last_length = (unsigned)len;
+                    sent++;
+                    report_bytes += last_length;
+                } else dropped++;
             }
             id++;
         } else dropped++;
         if (fb) esp_camera_fb_return(fb);
-        int elapsed = (int)(esp_timer_get_time() - start);
-        // Reduce JPEG size (higher quality index = stronger compression) for busy scenes.
-        if (sensor && ((id % 8) == 0 || len > MAX_JPEG)) {
+        int64_t now = esp_timer_get_time();
+        int elapsed = (int)(now - start);
+        // Only a complete transmission measures normal work. Oversized JPEGs still need compression.
+        if (sensor && ((transmitted && sent % 8 == 0) || (jpeg && len > MAX_JPEG))) {
             int next = quality;
             if ((len > 9000 || elapsed > 90000) && quality < 42) next += 2;
             else if (len && len < 5200 && elapsed < 65000 && quality > 20) next -= 2;
             if (next != quality && sensor->set_quality(sensor, next) == 0) quality = next;
         }
-        if (start - report >= 1000000 || !report) {
+        if (now - report >= 1000000) {
             mv = battery_read_mv();
-            ESP_LOGI("camera", "TX frame=%" PRIu32 " jpeg=%u bytes sent=%u dropped=%u Q=%d work=%dms battery=%umV",
-                     id, (unsigned)len, sent, dropped, quality, elapsed/1000, (unsigned)mv);
-            report = start;
+            ESP_LOGI("camera", "TX frame=%" PRId64 " jpeg=%u bytes sent=%u dropped=%u Q=%d work=%dms battery=%umV"
+                     " next=%" PRIu32 " interval_ms=%lld sent_delta=%u jpeg_bytes=%u",
+                     last_sent_id, last_length, sent, dropped, quality, elapsed/1000, (unsigned)mv,
+                     id, (long long)((now-report)/1000), sent-report_sent, report_bytes);
+            report = now;
+            report_sent = sent;
+            report_bytes = 0;
         }
         int wait_ms = (int)((66667 - (esp_timer_get_time() - start)) / 1000);
         vTaskDelay(pdMS_TO_TICKS(wait_ms > 1 ? wait_ms : 1));

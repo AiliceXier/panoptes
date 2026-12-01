@@ -1,4 +1,5 @@
 #include "video.h"
+#include "display_window.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_crc.h"
@@ -8,6 +9,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include <inttypes.h>
+#include <stdio.h>
 
 static QueueHandle_t free_frames, images;
 static portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -24,13 +26,15 @@ static void lcd_task(void *arg)
 {
     display_init();
     uint16_t rx_mv = battery_read_mv();
-    uint32_t drawn = 0, errors = 0, last_id = 0, window_drawn = 0, report_drawn = 0;
+    uint32_t drawn = 0, errors = 0, last_id = 0, report_drawn = 0;
     int last_rssi = 0;
     unsigned fps10 = 0;
     uint16_t last_tx_mv = 0;
-    int64_t last_draw = 0, report = esp_timer_get_time(), window = 0, max_gap = 0;
+    int64_t last_draw = 0;
     bool waiting = true;
     display_paint(false, 0, 0, rx_mv, 0, radio_channel(0));
+    int64_t report = esp_timer_get_time();
+    display_window_t window = display_window_begin(report);
     for (;;) {
         picture_t p;
         bool available = xQueueReceive(images, &p, pdMS_TO_TICKS(50)) == pdTRUE;
@@ -41,13 +45,12 @@ static void lcd_task(void *arg)
             if (decoded) {
                 display_paint(true, fps10, p.tx_mv, rx_mv, p.rssi, p.mhz);
                 int64_t end = esp_timer_get_time();
-                if (!window) { window = end; window_drawn = drawn + 1; }
-                if (last_draw && end-last_draw > max_gap) max_gap = end-last_draw;
+                display_window_add_frame(&window, end, p.length);
                 if (waiting) ESP_LOGI("screen", "LIVE frame=%" PRIu32 " MHz=%u", p.id, p.mhz);
                 last_draw = end;
                 last_id = p.id;
                 last_rssi = p.rssi;
-                last_tx_mv = p.tx_mv;
+                last_tx_mv = battery_percent(p.tx_mv) < 0 ? 0 : p.tx_mv;
                 waiting = false;
                 drawn++;
             } else errors++;
@@ -68,19 +71,20 @@ static void lcd_task(void *arg)
         if (now-report >= 1000000) {
             fps10 = (unsigned)((drawn-report_drawn)*10000000LL/(now-report));
             rx_mv = battery_read_mv();
+            char rssi_label[12] = "--";
+            if (!waiting) snprintf(rssi_label, sizeof(rssi_label), "%d", last_rssi);
             if (waiting) display_paint(false, 0, 0, rx_mv, 0, mhz);
             ESP_LOGI("screen", "LCD frames=%" PRIu32 " last=%" PRIu32 " fps=%u.%u packets=%" PRIu32
-                     " errors=%" PRIu32 " RSSI=%d live=%d MHz=%u channels=0x%04x battery_mV=%u/%u", drawn, last_id, fps10/10, fps10%10,
-                     packets, errors, last_rssi, !waiting, mhz, channels, last_tx_mv, rx_mv);
+                     " errors=%" PRIu32 " RSSI=%s live=%d MHz=%u channels=0x%04x battery_mV=%u/%u", drawn, last_id, fps10/10, fps10%10,
+                     packets, errors, rssi_label, !waiting, mhz, channels, waiting ? 0 : last_tx_mv, rx_mv);
             report = now;
             report_drawn = drawn;
         }
-        if (window && now-window >= 60000000) {
-            int64_t worst = max_gap;
-            if (now-last_draw > worst) worst = now-last_draw;
-            ESP_LOGI("screen", "WINDOW ms=%lld displayed=%" PRIu32 " max_gap_ms=%lld",
-                     (long long)((now-window)/1000), drawn-window_drawn, (long long)(worst/1000));
-            window = now; window_drawn = drawn; max_gap = 0;
+        if (now - window.start_us >= 60000000) {
+            ESP_LOGI("screen", "WINDOW ms=%lld displayed=%" PRIu32 " max_gap_ms=%lld jpeg_bytes=%" PRIu32,
+                     (long long)((now - window.start_us) / 1000), window.frames,
+                     (long long)(display_window_max_gap(&window, now) / 1000), window.jpeg_bytes);
+            window = display_window_begin(now);
         }
     }
 }
@@ -112,52 +116,52 @@ void receiver_run(void)
         video_packet_t p;
         int rssi;
         int64_t now = esp_timer_get_time();
-        if (radio_read(&p, &rssi)) {
-            last_rx = now;
+        bool received = radio_read(&p, &rssi);
+#ifdef CONFIG_A3_FHSS
+        received = received && mhz == radio_channel(p.frame_id);
+#endif
+        fragment_result_t result = FRAGMENT_IGNORED;
+        if (received) {
             portENTER_CRITICAL(&stats_lock);
             link_stats.packets++;
             link_stats.channels_seen |= (uint16_t)(1u << ((mhz - 2405) / 5));
             portEXIT_CRITICAL(&stats_lock);
-            if (assemble(&frame, &p)) {
-                picture_t old;
-                if (xQueueReceive(images, &old, 0)) xQueueSend(free_frames, &old.jpeg, portMAX_DELAY);
-                uint8_t *next;
-                if (xQueueReceive(free_frames, &next, 0)) {
-                    picture_t ready = {.jpeg = frame.jpeg, .length = frame.length, .tx_mv = p.battery_mv,
-                        .id = p.frame_id, .crc32 = frame.crc32, .rssi = rssi, .mhz = mhz};
-                    frame.jpeg = next;
-                    xQueueSend(images, &ready, portMAX_DELAY);
-                }
+            result = assemble_fragment(&frame, &p);
+        }
+        // Duplicates and stale parity must not delay rendezvous or retune the receiver.
+        if (result != FRAGMENT_IGNORED) last_rx = now;
+        if (result == FRAME_READY) {
+            picture_t old;
+            if (xQueueReceive(images, &old, 0)) xQueueSend(free_frames, &old.jpeg, portMAX_DELAY);
+            uint8_t *next;
+            if (xQueueReceive(free_frames, &next, 0)) {
+                picture_t ready = {.jpeg = frame.jpeg, .length = frame.length, .tx_mv = p.battery_mv,
+                    .id = p.frame_id, .crc32 = frame.crc32, .rssi = rssi, .mhz = mhz};
+                frame.jpeg = next;
+                xQueueSend(images, &ready, portMAX_DELAY);
             }
+        }
 #ifdef CONFIG_A3_FHSS
+        unsigned target = mhz;
+        if (result != FRAGMENT_IGNORED) {
             next_mhz = radio_channel(p.frame_id + 1);
-            expecting_tail = true;
-            if (frame.complete || p.part == part_count(p.jpeg_len)) {
-                expecting_tail = false;
-                mhz = next_mhz;
-                radio_tune(mhz);
-                radio_listen();
-                update_channel(mhz);
-            }
-#endif
-        }
-#ifdef CONFIG_A3_FHSS
-        // A transmitter sends a burst then leaves a gap between frames. A lost tail
-        // should cost one frame, not a visit to all sixteen other frequencies.
-        else if (expecting_tail && now-last_rx > 9000) {
+            expecting_tail = result != FRAME_READY && p.part != part_count(p.jpeg_len);
+            if (!expecting_tail) target = next_mhz;
+        } else if (now - last_rx > 300000) {
             expecting_tail = false;
-            mhz = next_mhz;
+            target = radio_channel(0);
+        } else if (expecting_tail && now - last_rx > 9000) {
+            // The burst ended without its final fragment.
+            expecting_tail = false;
+            target = next_mhz;
+        }
+        if (target != mhz) {
+            mhz = target;
             radio_tune(mhz);
             radio_listen();
             update_channel(mhz);
         }
 #endif
-        else if (now - last_rx > 300000 && mhz != radio_channel(0)) {
-            mhz = radio_channel(0);
-            radio_tune(mhz);
-            radio_listen();
-            update_channel(mhz);
-        }
         if (now-last_yield > 12000 || now-last_rx > 5000) {
             vTaskDelay(1);
             last_yield = now;

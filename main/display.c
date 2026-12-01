@@ -24,6 +24,7 @@ enum {
     LCD_RST = 8,
     LCD_WIDTH = 320,
     LCD_HEIGHT = 240,
+    TEXT_ROWS = 12,
     STRIP_ROWS = 16,
     LCD_ROW_BYTES = LCD_WIDTH * sizeof(uint16_t),
     FRAME_BYTES = LCD_HEIGHT * LCD_ROW_BYTES,
@@ -104,7 +105,7 @@ static const uint8_t digits[][5] = {
 };
 static void text_line(int y, const char *str)
 {
-    memset(pixels + y * LCD_ROW_BYTES, 0, 12 * LCD_ROW_BYTES);
+    memset(pixels + y * LCD_ROW_BYTES, 0, TEXT_ROWS * LCD_ROW_BYTES);
     for (int x = 2; *str && x + 5 < VIDEO_W; x += 7, str++) {
         uint8_t symbol[5] = {0};
         const uint8_t *glyph = symbol;
@@ -158,10 +159,12 @@ static void battery_label(char out[8], uint16_t mv)
 
 void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz)
 {
+    static bool wait_on_panel;
+    const int rows = !live && wait_on_panel ? 2 * TEXT_ROWS : LCD_HEIGHT;
     char txt[62], tx[8], rx[8];
     battery_label(tx, tx_mv);
     battery_label(rx, rx_mv);
-    if (!live) memset(pixels, 0, FRAME_BYTES);
+    if (!live && !wait_on_panel) memset(pixels, 0, FRAME_BYTES);
 #ifdef CONFIG_A3_FHSS
     const char *mode = "FHSS";
 #else
@@ -172,15 +175,17 @@ void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, in
     text_line(0, txt);
     if (live) snprintf(txt, sizeof(txt), "CAM %s  LCD %s  RSSI %d DBM", tx, rx, rssi);
     else snprintf(txt, sizeof(txt), "CAM --  LCD %s  WAITING FOR VIDEO", rx);
-    text_line(12, txt);
+    text_line(TEXT_ROWS, txt);
+    wait_on_panel = !live;
     if (direct_dma) {
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_WIDTH, LCD_HEIGHT, pixels));
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_WIDTH, rows, pixels));
         ESP_ERROR_CHECK(xSemaphoreTake(done, pdMS_TO_TICKS(200)) ? ESP_OK : ESP_ERR_TIMEOUT);
         return;
     }
-    for (int y = 0; y < LCD_HEIGHT; y += STRIP_ROWS) {
-        memcpy(dma_strip, pixels + y*LCD_ROW_BYTES, STRIP_ROWS*LCD_ROW_BYTES);
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, LCD_WIDTH, y + STRIP_ROWS, dma_strip));
+    for (int y = 0; y < rows; y += STRIP_ROWS) {
+        int count = rows - y < STRIP_ROWS ? rows - y : STRIP_ROWS;
+        memcpy(dma_strip, pixels + y*LCD_ROW_BYTES, count*LCD_ROW_BYTES);
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, LCD_WIDTH, y + count, dma_strip));
         ESP_ERROR_CHECK(xSemaphoreTake(done, pdMS_TO_TICKS(200)) ? ESP_OK : ESP_ERR_TIMEOUT);
     }
 }
