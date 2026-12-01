@@ -69,8 +69,8 @@ jobs:
               cp "$image" "../package/firmware/$image"
             done
           )
-          cp tools/flash_pair.py package/tools/
-          cp '烧录两块板.cmd' package/
+          cp tools/flash_pair.py tools/observe.py tools/summarize.py package/tools/
+          cp '烧录两块板.cmd' QUICKSTART.md package/
           printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE" > package/BUILD.txt
 
       - uses: actions/upload-artifact@v4

@@ -2,6 +2,8 @@
 
 COM17 的 OV2640 连续拍摄 320×240 JPEG。摄像头端通过 E28 发送，COM18 的 E28 接收，ESP32-S3 将完整 JPEG 解码为 RGB565 后画到 ILI9341。USB 用于烧录、供电和串口日志，拔掉电脑后，两端可由各自已接妥的电源启动。视频数据只走两块 E28。
 
+从 `main` 升级或现场复测，先看[与 main 的差异及操作速查](QUICKSTART.md)。
+
 ## 在这两块板上使用
 
 1. 装好两个 E28 天线。调试时 J5 断开、JP1 跳帽取下，用各自开发板的 USB 供电。使用摄像头端和带屏端原先测试通过的接线，暂时取出 TF 卡。
@@ -16,7 +18,7 @@ COM17 的 OV2640 连续拍摄 320×240 JPEG。摄像头端通过 E28 发送，CO
 
 如果换新开发板，先在烧录日志查看新 MAC，在 `main/app.c` 登记对应角色再编译。未登记的板子会输出 `Unassigned board` 并停在启动阶段。
 
-**测试本次源码改动请重新编译。** 在已配置 ESP-IDF 5.5.5 的终端，进入含顶层 `CMakeLists.txt` 的目录，依次运行以下命令。macOS 或 Linux 将 COM18、COM17 换成各自屏幕板、摄像头板的实际串口路径。使用项目原 Windows 环境时也可直接运行上面的 VS Code 任务。
+**从源码编译烧录。** 在已配置 ESP-IDF 5.5.5 的终端，进入含顶层 `CMakeLists.txt` 的目录，依次运行以下命令。macOS 或 Linux 将 COM18、COM17 换成各自屏幕板、摄像头板的实际串口路径。使用项目原 Windows 环境时也可直接运行上面的 VS Code 任务。
 
 ```sh
 idf.py build
@@ -26,7 +28,7 @@ idf.py -p COM17 flash
 
 **烧录两块板.cmd** 用于还原 11 月 28 日双板实测的基线版本。它核对两块板的 MAC 后将 `firmware/` 下的归档镜像写入。该版本的测试条件、数据和原始日志见[双板实测记录](evidence/实测记录.md)。
 
-新版本也可以从仓库 **Actions → ESP32-S3 firmware** 的成功运行中下载。选择 `panoptes-FHSS-<提交号>`（跳频）或 `panoptes-FIX-2475-<提交号>`（固定 2475 MHz），解压到新目录。核对 `BUILD.txt` 的提交号与模式后，使用该目录中的脚本给两端烧录同一套镜像。仓库源码目录中的同名脚本和 Actions 压缩包中的脚本分别使用各自目录下的固件。
+新版本也可以从[分支构建记录](https://github.com/thth1199/panoptes/actions?query=branch%3Acodex%2Fa3-link-validation)中下载。选择 `panoptes-FHSS-<提交号>`（跳频）或 `panoptes-FIX-2475-<提交号>`（固定 2475 MHz），解压到新目录。核对 `BUILD.txt` 的提交号与模式后，使用该目录中的脚本给两端烧录同一套镜像。带 `QUICKSTART.md` 的固件包也可在同一目录采集、回放和汇总新日志。
 
 ## 屏幕与串口
 
