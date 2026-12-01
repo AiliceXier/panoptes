@@ -1,0 +1,135 @@
+2026-11-28T21:34:50.010 COM17 I (13690) camera: TX frame=193 jpeg=4896 bytes sent=193 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:34:50.588 COM18 I (21624) screen: LCD frames=144 last=197 fps=9.9 packets=4282 errors=0 RSSI=-38 live=1 MHz=2420 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:50.588 BENCH REQUEST RF pause round=1
+2026-11-28T21:34:50.691 COM17 I (14375) camera: BENCH pause RF 10s; capture continues
+2026-11-28T21:34:50.880 COM18 W (21924) screen: WAIT no fresh frame
+2026-11-28T21:34:51.025 COM17 I (14705) camera: TX frame=209 jpeg=4985 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:51.637 COM18 I (22673) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:52.081 COM17 I (15761) camera: TX frame=225 jpeg=5089 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:52.686 COM18 I (23722) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:53.136 COM17 I (16816) camera: TX frame=241 jpeg=5089 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:53.735 COM18 I (24771) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:54.191 COM17 I (17871) camera: TX frame=257 jpeg=5093 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:54.783 COM18 I (25820) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:55.246 COM17 I (18926) camera: TX frame=273 jpeg=5093 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:55.833 COM18 I (26869) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:56.301 COM17 I (19981) camera: TX frame=289 jpeg=5093 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:56.882 COM18 I (27918) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:57.356 COM17 I (21036) camera: TX frame=305 jpeg=5093 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:57.931 COM18 I (28967) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:58.411 COM17 I (22091) camera: TX frame=321 jpeg=5093 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:34:58.979 COM18 I (30016) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:34:59.466 COM17 I (23146) camera: TX frame=337 jpeg=5251 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:35:00.028 COM18 I (31065) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:00.522 COM17 I (24202) camera: TX frame=353 jpeg=5119 bytes sent=203 dropped=0 Q=20 work=0ms battery=0mV
+2026-11-28T21:35:00.713 COM17 I (24399) camera: BENCH resume RF
+2026-11-28T21:35:01.077 COM18 I (32114) screen: LCD frames=144 last=197 fps=0.0 packets=4282 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:01.608 COM17 I (25289) camera: TX frame=369 jpeg=4752 bytes sent=217 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:01.693 COM18 I (32737) screen: LIVE frame=368 MHz=2405
+2026-11-28T21:35:01.693 BENCH round=1 resume_to_LCD=0.980s WAIT_seen=True
+2026-11-28T21:35:02.080 COM18 I (33117) screen: LCD frames=149 last=373 fps=4.7 packets=4454 errors=0 RSSI=-38 live=1 MHz=2445 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:02.650 COM17 I (26330) camera: TX frame=385 jpeg=4330 bytes sent=233 dropped=0 Q=20 work=35ms battery=0mV
+2026-11-28T21:35:03.167 COM18 I (34203) screen: LCD frames=161 last=390 fps=11.0 packets=4803 errors=0 RSSI=-38 live=1 MHz=2445 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:03.696 COM17 I (27376) camera: TX frame=401 jpeg=4451 bytes sent=249 dropped=0 Q=20 work=36ms battery=0mV
+2026-11-28T21:35:04.256 COM18 I (35292) screen: LCD frames=173 last=407 fps=11.0 packets=5162 errors=0 RSSI=-38 live=1 MHz=2480 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:04.754 COM17 I (28434) camera: TX frame=417 jpeg=5039 bytes sent=265 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:05.260 COM18 I (36296) screen: LCD frames=184 last=422 fps=10.9 packets=5528 errors=0 RSSI=-38 live=1 MHz=2445 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:05.810 COM17 I (29490) camera: TX frame=433 jpeg=5043 bytes sent=281 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:06.265 COM18 I (37301) screen: LCD frames=195 last=437 fps=10.9 packets=5887 errors=0 RSSI=-36 live=1 MHz=2410 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:06.864 COM17 I (30545) camera: TX frame=449 jpeg=4827 bytes sent=297 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:07.267 COM18 I (38303) screen: LCD frames=206 last=452 fps=10.9 packets=6236 errors=0 RSSI=-38 live=1 MHz=2410 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:07.920 COM17 I (31601) camera: TX frame=465 jpeg=4985 bytes sent=313 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:08.296 COM18 W (39340) screen: WAIT no fresh frame
+2026-11-28T21:35:08.404 COM18 I (39440) screen: LCD frames=213 last=462 fps=6.4 packets=6417 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:08.974 COM17 I (32655) camera: TX frame=481 jpeg=4773 bytes sent=329 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:09.059 COM18 I (40103) screen: LIVE frame=480 MHz=2405
+2026-11-28T21:35:09.431 COM18 I (40467) screen: LCD frames=218 last=485 fps=4.6 packets=6589 errors=0 RSSI=-38 live=1 MHz=2410 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:10.017 COM17 I (33698) camera: TX frame=497 jpeg=4707 bytes sent=345 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:10.432 COM18 I (41468) screen: LCD frames=229 last=500 fps=10.9 packets=6917 errors=0 RSSI=-38 live=1 MHz=2410 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:11.061 COM17 I (34741) camera: TX frame=513 jpeg=4751 bytes sent=361 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:11.433 COM18 I (42469) screen: LCD frames=240 last=516 fps=10.9 packets=7253 errors=0 RSSI=-38 live=1 MHz=2455 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:12.112 COM17 I (35793) camera: TX frame=529 jpeg=4800 bytes sent=377 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:12.370 COM18 W (43414) screen: WAIT no fresh frame
+2026-11-28T21:35:12.527 COM18 I (43564) screen: LCD frames=246 last=524 fps=5.7 packets=7402 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:13.168 COM17 I (36849) camera: TX frame=545 jpeg=4910 bytes sent=393 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:13.253 COM18 I (44297) screen: LIVE frame=544 MHz=2405
+2026-11-28T21:35:13.535 COM18 I (44571) screen: LCD frames=250 last=548 fps=3.7 packets=7544 errors=0 RSSI=-38 live=1 MHz=2455 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:14.226 COM17 I (37906) camera: TX frame=561 jpeg=5204 bytes sent=409 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:14.544 COM18 I (45580) screen: LCD frames=261 last=563 fps=10.9 packets=7908 errors=0 RSSI=-38 live=1 MHz=2420 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:15.280 COM17 I (38960) camera: TX frame=577 jpeg=5287 bytes sent=425 dropped=0 Q=20 work=43ms battery=0mV
+2026-11-28T21:35:15.584 COM18 I (46620) screen: LCD frames=272 last=579 fps=10.5 packets=8294 errors=0 RSSI=-38 live=1 MHz=2420 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:16.317 COM17 I (39998) camera: TX frame=593 jpeg=3687 bytes sent=441 dropped=0 Q=20 work=31ms battery=0mV
+2026-11-28T21:35:16.672 COM18 I (47708) screen: LCD frames=284 last=595 fps=11.0 packets=8647 errors=0 RSSI=-38 live=1 MHz=2455 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:17.380 COM17 I (41061) camera: TX frame=609 jpeg=4972 bytes sent=457 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:17.674 COM18 I (48711) screen: LCD frames=295 last=610 fps=10.9 packets=8998 errors=0 RSSI=-38 live=1 MHz=2420 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:18.435 COM17 I (42116) camera: TX frame=625 jpeg=4864 bytes sent=473 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:18.677 COM18 I (49713) screen: LCD frames=306 last=626 fps=10.9 packets=9355 errors=0 RSSI=-38 live=1 MHz=2465 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:19.476 COM17 I (43156) camera: TX frame=641 jpeg=4534 bytes sent=489 dropped=0 Q=20 work=36ms battery=0mV
+2026-11-28T21:35:19.691 COM18 I (50727) screen: LCD frames=317 last=641 fps=10.8 packets=9685 errors=0 RSSI=-38 live=1 MHz=2465 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:20.535 COM17 I (44215) camera: TX frame=657 jpeg=5258 bytes sent=505 dropped=0 Q=20 work=43ms battery=0mV
+2026-11-28T21:35:20.698 COM18 I (51735) screen: LCD frames=328 last=657 fps=10.9 packets=10045 errors=0 RSSI=-38 live=1 MHz=2430 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:21.578 COM17 I (45258) camera: TX frame=673 jpeg=4384 bytes sent=521 dropped=0 Q=20 work=36ms battery=0mV
+2026-11-28T21:35:21.702 COM18 I (52739) screen: LCD frames=339 last=672 fps=10.9 packets=10383 errors=0 RSSI=-38 live=1 MHz=2475 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:22.630 COM17 I (46311) camera: TX frame=689 jpeg=4810 bytes sent=537 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:22.792 COM18 I (53828) screen: LCD frames=351 last=689 fps=11.0 packets=10727 errors=0 RSSI=-38 live=1 MHz=2430 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:23.683 COM17 I (47364) camera: TX frame=705 jpeg=4705 bytes sent=553 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:23.798 COM18 I (54834) screen: LCD frames=362 last=704 fps=10.9 packets=11080 errors=0 RSSI=-38 live=1 MHz=2475 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:24.729 COM17 I (48409) camera: TX frame=721 jpeg=4658 bytes sent=569 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:24.800 COM18 I (55836) screen: LCD frames=373 last=719 fps=10.9 packets=11422 errors=0 RSSI=-38 live=1 MHz=2475 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:25.780 COM17 I (49461) camera: TX frame=737 jpeg=4742 bytes sent=585 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:25.805 COM18 I (56842) screen: LCD frames=384 last=734 fps=10.9 packets=11765 errors=0 RSSI=-38 live=1 MHz=2440 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:26.808 COM18 I (57844) screen: LCD frames=395 last=750 fps=10.9 packets=12101 errors=0 RSSI=-38 live=1 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:26.824 COM17 I (50505) camera: TX frame=753 jpeg=4698 bytes sent=601 dropped=0 Q=20 work=38ms battery=0mV
+2026-11-28T21:35:27.809 COM18 I (58845) screen: LCD frames=406 last=765 fps=10.9 packets=12445 errors=0 RSSI=-38 live=1 MHz=2450 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:27.878 COM17 I (51559) camera: TX frame=769 jpeg=4923 bytes sent=617 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:28.815 COM18 I (59851) screen: LCD frames=417 last=780 fps=10.9 packets=12791 errors=0 RSSI=-38 live=1 MHz=2450 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:28.933 COM17 I (52614) camera: TX frame=785 jpeg=4951 bytes sent=633 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:29.816 COM18 I (60853) screen: LCD frames=428 last=795 fps=10.9 packets=13135 errors=0 RSSI=-38 live=1 MHz=2415 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:29.991 COM17 I (53671) camera: TX frame=801 jpeg=5147 bytes sent=649 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:30.906 COM18 I (61942) screen: LCD frames=440 last=812 fps=11.0 packets=13497 errors=0 RSSI=-38 live=1 MHz=2415 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:31.034 COM17 I (54714) camera: TX frame=817 jpeg=4260 bytes sent=665 dropped=0 Q=20 work=35ms battery=0mV
+2026-11-28T21:35:31.925 COM18 I (62961) screen: LCD frames=451 last=828 fps=10.7 packets=13830 errors=0 RSSI=-38 live=1 MHz=2415 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:32.093 COM17 I (55773) camera: TX frame=833 jpeg=5146 bytes sent=681 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:32.933 COM18 I (63969) screen: LCD frames=462 last=843 fps=10.9 packets=14197 errors=0 RSSI=-38 live=1 MHz=2460 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:33.149 COM17 I (56829) camera: TX frame=849 jpeg=5185 bytes sent=697 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:33.942 COM18 I (64978) screen: LCD frames=473 last=858 fps=10.9 packets=14560 errors=0 RSSI=-38 live=1 MHz=2425 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:34.203 COM17 I (57884) camera: TX frame=865 jpeg=4874 bytes sent=713 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:34.943 COM18 I (65980) screen: LCD frames=484 last=873 fps=10.9 packets=14897 errors=0 RSSI=-35 live=1 MHz=2425 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:35.255 COM17 I (58936) camera: TX frame=881 jpeg=4953 bytes sent=729 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:35.986 COM18 I (67022) screen: LCD frames=495 last=889 fps=10.5 packets=15284 errors=0 RSSI=-38 live=1 MHz=2425 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:36.305 COM17 I (59986) camera: TX frame=897 jpeg=5550 bytes sent=745 dropped=0 Q=20 work=45ms battery=0mV
+2026-11-28T21:35:36.999 COM18 I (68035) screen: LCD frames=506 last=905 fps=10.8 packets=15683 errors=0 RSSI=-38 live=1 MHz=2470 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:37.347 COM17 I (61027) camera: TX frame=913 jpeg=5509 bytes sent=761 dropped=0 Q=20 work=45ms battery=0mV
+2026-11-28T21:35:37.546 COM18 I (68588) screen: WINDOW ms=60052 displayed=511 max_gap_ms=11213
+2026-11-28T21:35:38.052 COM18 I (69088) screen: LCD frames=517 last=921 fps=10.4 packets=16082 errors=0 RSSI=-38 live=1 MHz=2435 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:38.386 COM17 I (62066) camera: TX frame=929 jpeg=5084 bytes sent=777 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:39.118 COM18 I (70154) screen: LCD frames=525 last=937 fps=7.5 packets=16357 errors=0 RSSI=-38 live=1 MHz=2425 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:39.440 COM17 I (63121) camera: TX frame=945 jpeg=4905 bytes sent=793 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:39.873 COM18 W (70918) screen: WAIT no fresh frame
+2026-11-28T21:35:40.181 COM18 I (71218) screen: LCD frames=529 last=943 fps=3.9 packets=16469 errors=0 RSSI=-38 live=0 MHz=2405 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:40.498 COM17 I (64178) camera: TX frame=961 jpeg=5070 bytes sent=809 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:40.583 COM18 I (71627) screen: LIVE frame=960 MHz=2405
+2026-11-28T21:35:41.171 COM18 I (72207) screen: LCD frames=536 last=968 fps=6.7 packets=16732 errors=0 RSSI=-38 live=1 MHz=2470 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:41.550 COM17 I (65231) camera: TX frame=977 jpeg=5389 bytes sent=825 dropped=0 Q=20 work=43ms battery=0mV
+2026-11-28T21:35:42.183 COM18 I (73220) screen: LCD frames=547 last=984 fps=10.8 packets=17117 errors=0 RSSI=-38 live=1 MHz=2435 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:42.599 COM17 I (66280) camera: TX frame=993 jpeg=5246 bytes sent=841 dropped=0 Q=20 work=43ms battery=0mV
+2026-11-28T21:35:43.197 COM18 I (74233) screen: LCD frames=558 last=999 fps=10.8 packets=17500 errors=0 RSSI=-38 live=1 MHz=2435 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:43.652 COM17 I (67332) camera: TX frame=1009 jpeg=5234 bytes sent=857 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:44.209 COM18 I (75245) screen: LCD frames=569 last=1015 fps=10.8 packets=17867 errors=0 RSSI=-38 live=1 MHz=2480 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:44.701 COM17 I (68381) camera: TX frame=1025 jpeg=5252 bytes sent=873 dropped=0 Q=20 work=43ms battery=0mV
+2026-11-28T21:35:45.219 COM18 I (76255) screen: LCD frames=580 last=1030 fps=10.8 packets=18244 errors=0 RSSI=-38 live=1 MHz=2445 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:45.751 COM17 I (69432) camera: TX frame=1041 jpeg=4798 bytes sent=889 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:46.221 COM18 I (77257) screen: LCD frames=591 last=1045 fps=10.9 packets=18592 errors=0 RSSI=-38 live=1 MHz=2445 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:46.807 COM17 I (70488) camera: TX frame=1057 jpeg=4830 bytes sent=905 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:47.221 COM18 I (78258) screen: LCD frames=602 last=1060 fps=10.9 packets=18934 errors=0 RSSI=-38 live=1 MHz=2410 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:47.865 COM17 I (71545) camera: TX frame=1073 jpeg=5060 bytes sent=921 dropped=0 Q=20 work=42ms battery=0mV
+2026-11-28T21:35:48.223 COM18 I (79260) screen: LCD frames=613 last=1076 fps=10.9 packets=19280 errors=0 RSSI=-38 live=1 MHz=2455 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:48.919 COM17 I (72600) camera: TX frame=1089 jpeg=4869 bytes sent=937 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:49.239 COM18 I (80275) screen: LCD frames=624 last=1091 fps=10.8 packets=19640 errors=0 RSSI=-38 live=1 MHz=2420 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:49.975 COM17 I (73656) camera: TX frame=1105 jpeg=4891 bytes sent=953 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:50.241 COM18 I (81277) screen: LCD frames=635 last=1106 fps=10.9 packets=19968 errors=0 RSSI=-38 live=1 MHz=2430 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:50.724 COM18 W (81768) screen: WAIT no fresh frame
+2026-11-28T21:35:51.031 COM17 I (74712) camera: TX frame=1121 jpeg=4849 bytes sent=969 dropped=0 Q=20 work=40ms battery=0mV
+2026-11-28T21:35:51.116 COM18 I (82160) screen: LIVE frame=1120 MHz=2405
+2026-11-28T21:35:51.306 COM18 I (82342) screen: LCD frames=639 last=1122 fps=3.7 packets=20083 errors=0 RSSI=-38 live=1 MHz=2420 channels=0xffff battery_mV=0/0
+2026-11-28T21:35:52.087 COM17 I (75768) camera: TX frame=1137 jpeg=5003 bytes sent=985 dropped=0 Q=20 work=40ms battery=0mV

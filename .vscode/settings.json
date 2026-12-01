@@ -1,0 +1,7 @@
+{
+    "idf.currentSetup": "D:\\esp\\v5.5.5\\esp-idf",
+    "idf.port": "COM18",
+    "idf.flashType": "UART",
+    "cmake.configureOnOpen": false,
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json"
+}

@@ -1,0 +1,10 @@
+menu "A3 video link"
+config A3_FHSS
+    bool "Hop frequency after each frame (16 frequencies)"
+    default n
+config A3_FIXED_MHZ
+    int "Fixed channel center (MHz)"
+    range 2405 2480
+    default 2475
+    depends on !A3_FHSS
+endmenu

@@ -1,0 +1,124 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "A3 烧录两块板",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "A3 烧录屏幕 COM18",
+        "A3 烧录摄像头 COM17"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "A3 同时监视两端",
+      "dependsOn": [
+        "A3 监视屏幕 COM18",
+        "A3 监视摄像头 COM17"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "A3 构建视频固件",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        ". 'D:/esp/tools/Microsoft.v5.5.5.PowerShell_profile.ps1'; python \"$env:IDF_PATH/tools/idf.py\" build; exit $LASTEXITCODE"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "A3 烧录屏幕 COM18",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        ". 'D:/esp/tools/Microsoft.v5.5.5.PowerShell_profile.ps1'; python \"$env:IDF_PATH/tools/idf.py\" -p COM18 flash; exit $LASTEXITCODE"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "A3 烧录摄像头 COM17",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        ". 'D:/esp/tools/Microsoft.v5.5.5.PowerShell_profile.ps1'; python \"$env:IDF_PATH/tools/idf.py\" -p COM17 flash; exit $LASTEXITCODE"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "A3 监视屏幕 COM18",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        ". 'D:/esp/tools/Microsoft.v5.5.5.PowerShell_profile.ps1'; python \"$env:IDF_PATH/tools/idf.py\" -p COM18 monitor; exit $LASTEXITCODE"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "A3 monitors"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "A3 监视摄像头 COM17",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        ". 'D:/esp/tools/Microsoft.v5.5.5.PowerShell_profile.ps1'; python \"$env:IDF_PATH/tools/idf.py\" -p COM17 monitor; exit $LASTEXITCODE"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "A3 monitors"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
