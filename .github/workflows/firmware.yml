@@ -26,6 +26,7 @@ jobs:
 
   build:
     name: ESP-IDF 5.5.5 / ${{ matrix.mode }}
+    needs: host-tests
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -34,6 +35,7 @@ jobs:
     env:
       RADIO_MODE: ${{ matrix.mode }}
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,6 +45,7 @@ jobs:
       - name: Build both-board firmware
         shell: bash
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           config=sdkconfig.defaults
           if [[ "$RADIO_MODE" == FIX-2475 ]]; then
             printf '%s\n' 'CONFIG_A3_FHSS=n' 'CONFIG_A3_FIXED_MHZ=2475' > sdkconfig.ci-fixed
@@ -60,7 +63,7 @@ jobs:
           else
             jq -e '.A3_FHSS == false and .A3_FIXED_MHZ == 2475' build/config/sdkconfig.json
           fi
-          mkdir -p package/firmware package/tools
+          mkdir -p package/firmware package/tools package/docs
           (
             cd build
             cp flash_args ../package/firmware/
@@ -69,9 +72,21 @@ jobs:
               cp "$image" "../package/firmware/$image"
             done
           )
-          cp tools/flash_pair.py tools/observe.py tools/summarize.py package/tools/
+          cp tools/flash_pair.py tools/observe.py tools/summarize.py \
+            tools/field_report.py tools/field_record.example.json package/tools/
           cp '烧录两块板.cmd' QUICKSTART.md package/
-          printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE" > package/BUILD.txt
+          cp docs/FINAL_PRODUCT.md package/docs/
+          {
+            printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE"
+            printf 'source=%s/%s/commit/%s\n' "$GITHUB_SERVER_URL" "$SOURCE_REPOSITORY" "$SOURCE_SHA"
+            printf 'build=%s/%s/actions/runs/%s/attempts/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } > package/BUILD.txt
+          cd package
+          # An untouched record is valid input but has no measured results (exit 1).
+          status=0
+          python3 -B tools/field_report.py tools/field_record.example.json > "$RUNNER_TEMP/field-report.txt" || status=$?
+          test "$status" -eq 1
+          grep -Fq '[INCOMPLETE]' "$RUNNER_TEMP/field-report.txt"
 
       - uses: actions/upload-artifact@v4
         with:

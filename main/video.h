@@ -26,4 +26,5 @@ typedef struct {
 } picture_t;
 void display_init(void);
 bool display_decode(const picture_t *picture);
-void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz);
+void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
+                   uint32_t screen_frame);

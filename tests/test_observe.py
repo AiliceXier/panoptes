@@ -1,6 +1,7 @@
 import queue
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,7 +18,7 @@ def lcd_stats(tick, frames, errors=0, live=1):
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.commands = queue.Queue()
-        self.test = RecoveryTest(self.commands, "cam", "lcd")
+        self.test = RecoveryTest(self.commands, "cam", "lcd", clock=lambda: 0)
         self.test.update("lcd", lcd_stats(50000, 100), 0)
         self.assertEqual(self.commands.get_nowait(), b"p")
 
@@ -44,6 +45,59 @@ class RecoveryTests(unittest.TestCase):
     def test_requires_camera_pause_ack(self):
         self.wait()
         self.assertIn("missing camera pause", self.resume())
+
+    def test_prequeued_pause_ack_does_not_start_new_round(self):
+        test = RecoveryTest(self.commands, "cam", "lcd", clock=lambda: 1)
+        test.update("lcd", lcd_stats(50000, 100), 0)
+        test.update("cam", "I (1300) camera: BENCH pause RF 10s", 0.2)
+        self.assertEqual(test.phase, "request")
+        test.update("cam", "I (1400) camera: BENCH pause RF 10s", 1.1)
+        self.assertEqual(test.phase, "pause")
+
+    def test_replay_uses_recorded_request_time_with_backlogged_uart(self):
+        rows = [
+            ("00", "lcd", lcd_stats(50000, 100)),
+            ("02", "BENCH", "REQUEST RF pause round=1"),
+            ("01", "cam", "I (1300) camera: BENCH pause RF 10s"),
+            ("03", "lcd", "W (50400) screen: WAIT no fresh frame"),
+            ("11", "cam", "I (11300) camera: BENCH resume RF"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "backlog.log"
+            log.write_text("".join(f"2026-11-28T12:00:{ss} {port} {line}\n"
+                                   for ss, port, line in rows), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(ROOT / "tools/observe.py"), "--replay",
+                                     str(log), "--camera-port", "cam", "--screen-port", "lcd"],
+                                    capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing camera pause acknowledgement", result.stdout)
+
+    def test_detects_display_clock_reset_after_wait_before_first_live(self):
+        self.pause_ack()
+        self.wait()
+        self.resume()
+        result = self.test.update("lcd", "I (1030) screen: LIVE frame=101", 10.4)
+        self.assertIn("DISPLAY uptime reset", result)
+        self.assertFalse(self.test.good)
+
+    def test_board_boot_marker_fails_during_pause_even_with_unknown_uptime(self):
+        for port, role in (("cam", "CAMERA"), ("lcd", "DISPLAY")):
+            with self.subTest(role=role):
+                test = RecoveryTest(self.commands, "cam", "lcd", clock=lambda: 0)
+                test.update("lcd", lcd_stats(10, 1), 0)
+                result = test.update(port, f"I (400) video: {role} board running a3_video", 1)
+                self.assertIn(f"{role} restarted", result)
+                self.assertFalse(test.good)
+
+    def test_lcd_uptime_wrap_during_rf_pause_is_valid(self):
+        test = RecoveryTest(self.commands, "cam", "lcd", clock=lambda: 0)
+        test.update("lcd", lcd_stats((1 << 32) - 300, 100), 0)
+        test.update("cam", "I (1300) camera: BENCH pause RF 10s", 0.1)
+        test.update("lcd", "W (100) screen: WAIT no fresh frame", 0.5)
+        test.update("cam", "I (11300) camera: BENCH resume RF", 10.1)
+        result = test.update("lcd", "I (10200) screen: LIVE frame=101", 10.4)
+        self.assertIn("resume_to_LCD=0.300s", result)
+        self.assertTrue(test.good)
 
     def test_short_pause_fails_even_when_host_log_was_delayed(self):
         self.pause_ack()

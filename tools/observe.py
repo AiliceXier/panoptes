@@ -12,6 +12,8 @@ import time
 CAMERA_EVENT = re.compile(r"\((\d+)\) camera: BENCH (pause RF 10s|resume RF)\b")
 LCD_LIVE = re.compile(r"\((\d+)\) screen: LIVE frame=")
 LCD_STATS = re.compile(r"\((\d+)\) screen: LCD frames=(\d+).*? errors=(\d+).*? live=([01])\b")
+RECOVERY_TICK = re.compile(r"\((\d+)\) (?:camera|screen): "
+                           r"(?:TX frame=|BENCH |LCD frames=|WAIT no fresh frame|LIVE frame=)")
 SCENE_RESULT = re.compile(r"camera: SCENE ms=(\d+) samples=(\d+) invalid=\d+ oversized=\d+ "
                           r"jpeg_bytes=\d+ p95_bytes=(?:-1|\d+) max_bytes=\d+\b")
 # LCD stats run every 1 s. Allow 0.5 s for panel and task latency, below two report periods.
@@ -99,19 +101,22 @@ class SceneCapture:
 
 
 class RecoveryTest:
-    def __init__(self, commands, camera_port, screen_port):
+    def __init__(self, commands, camera_port, screen_port, clock=time.monotonic):
         self.commands = commands
         self.camera_port = camera_port
         self.screen_port = screen_port
+        self.clock = clock
+        self.last_board_tick = {}
         self.round = 0
         self.phase = "initial"
         self.good = True
 
-    def pause(self):
+    def pause(self, now):
         self.round += 1
         self.phase = "request"
         self.wait_seen = False
         self.continuous_live = True
+        self.requested_at = self.clock() if self.commands is not None else now
         if self.commands is not None:
             self.commands.put(b"p")
         return f"REQUEST RF pause round={self.round}"
@@ -122,6 +127,21 @@ class RecoveryTest:
         return f"round={self.round} BENCH FAIL {reason}"
 
     def update(self, name, line, now):
+        if name not in (self.camera_port, self.screen_port):
+            return None
+        if self.phase not in ("initial", "done") and now < self.requested_at:
+            # The UART reader had already queued this line when p was requested.
+            return None
+        role = "CAMERA" if name == self.camera_port else "DISPLAY"
+        if self.phase != "initial" and f"video: {role} board running a3_video" in line:
+            return self.fail(f"{role} restarted during recovery test")
+        stamp = RECOVERY_TICK.search(line)
+        if stamp:
+            tick = int(stamp[1])
+            previous = self.last_board_tick.get(name)
+            if self.phase != "initial" and previous is not None and counter_delta(tick, previous) is None:
+                return self.fail(f"{role} uptime reset during recovery test")
+            self.last_board_tick[name] = tick
         if name == self.camera_port:
             event = CAMERA_EVENT.search(line)
             if event and self.phase == "request" and event[2] == "pause RF 10s":
@@ -138,8 +158,6 @@ class RecoveryTest:
                 return f"round={self.round} RF_pause_ms={pause_ms} WAIT_seen=True"
             return None
 
-        if name != self.screen_port:
-            return None
         if "screen: WAIT no fresh frame" in line:
             if self.phase == "pause":
                 self.wait_seen = True
@@ -164,7 +182,7 @@ class RecoveryTest:
             return None
         tick, frames, errors, live = map(int, stats.groups())
         if self.phase == "initial" and live:
-            return self.pause()
+            return self.pause(now)
         if self.phase not in ("baseline", "observe"):
             return None
         report_gap = counter_delta(tick, self.last_lcd_tick)
@@ -194,7 +212,7 @@ class RecoveryTest:
         result = (f"round={self.round} seconds={elapsed_ms / 1000:.3f} displayed={count} "
                   f"mean_fps={fps:.2f} decode_errors={new_errors} continuous_live={self.continuous_live}")
         if self.round < 3:
-            return result + " / " + self.pause()
+            return result + " / " + self.pause(now)
         self.phase = "done"
         return result + (" / BENCH PASS" if self.good else " / BENCH FAIL")
 
@@ -204,7 +222,7 @@ def replay(path, test):
     with path.open(encoding="utf-8") as log:
         for row in log:
             parts = row.rstrip("\r\n").split(" ", 2)
-            if len(parts) != 3 or parts[1] not in (test.camera_port, test.screen_port):
+            if len(parts) != 3 or parts[1] not in (test.camera_port, test.screen_port, "BENCH"):
                 continue
             stamp, port, line = parts
             if line.startswith("SERIAL ERROR:"):
@@ -213,7 +231,13 @@ def replay(path, test):
             when = datetime.fromisoformat(stamp)
             if origin is None:
                 origin = when
-            result = test.update(port, line, (when - origin).total_seconds())
+            received = (when - origin).total_seconds()
+            if port == "BENCH":
+                marker = f"REQUEST RF pause round={test.round}"
+                if test.phase == "request" and line.rsplit(" / ", 1)[-1] == marker:
+                    test.requested_at = max(test.requested_at, received)
+                continue
+            result = test.update(port, line, received)
             if result:
                 print(result)
             if test.phase == "done":
@@ -290,7 +314,8 @@ def main():
                 if test:
                     result = test.update(name, line, received)
                     if result:
-                        write(received, "BENCH", result)
+                        stamp = test.requested_at if args.recovery and test.phase == "request" else received
+                        write(stamp, "BENCH", result)
                     if test.phase == "done":
                         break
             if test and test.phase != "done":

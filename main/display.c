@@ -157,7 +157,8 @@ static void battery_label(char out[8], uint16_t mv)
     else snprintf(out, 8, "%d%%", percent);
 }
 
-void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz)
+void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
+                   uint32_t screen_frame)
 {
     static bool wait_on_panel;
     const int rows = !live && wait_on_panel ? 2 * TEXT_ROWS : LCD_HEIGHT;
@@ -173,8 +174,8 @@ void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, in
     snprintf(txt, sizeof(txt), "%s %s %uMHZ 320X240 %u.%u FPS", live ? "LIVE" : "WAIT", mode, mhz,
              fps10/10, fps10%10);
     text_line(0, txt);
-    if (live) snprintf(txt, sizeof(txt), "CAM %s  LCD %s  RSSI %d DBM", tx, rx, rssi);
-    else snprintf(txt, sizeof(txt), "CAM --  LCD %s  WAITING FOR VIDEO", rx);
+    if (live) snprintf(txt, sizeof(txt), "CAM %s LCD %s RSSI %d DBM N%" PRIu32, tx, rx, rssi, screen_frame);
+    else snprintf(txt, sizeof(txt), "CAM -- LCD %s WAITING FOR VIDEO N%" PRIu32, rx, screen_frame);
     text_line(TEXT_ROWS, txt);
     wait_on_panel = !live;
     if (direct_dma) {

@@ -32,7 +32,7 @@ static void lcd_task(void *arg)
     uint16_t last_tx_mv = 0;
     int64_t last_draw = 0;
     bool waiting = true;
-    display_paint(false, 0, 0, rx_mv, 0, radio_channel(0));
+    display_paint(false, 0, 0, rx_mv, 0, radio_channel(0), drawn);
     int64_t report = esp_timer_get_time();
     display_window_t window = display_window_begin(report);
     for (;;) {
@@ -43,7 +43,7 @@ static void lcd_task(void *arg)
             bool decoded = verified && display_decode(&p);
             xQueueSend(free_frames, &p.jpeg, portMAX_DELAY);
             if (decoded) {
-                display_paint(true, fps10, p.tx_mv, rx_mv, p.rssi, p.mhz);
+                display_paint(true, fps10, p.tx_mv, rx_mv, p.rssi, p.mhz, drawn + 1);
                 int64_t end = esp_timer_get_time();
                 display_window_add_frame(&window, end, p.length);
                 if (waiting) ESP_LOGI("screen", "LIVE frame=%" PRIu32 " MHz=%u", p.id, p.mhz);
@@ -64,7 +64,7 @@ static void lcd_task(void *arg)
         mhz = link_stats.mhz;
         portEXIT_CRITICAL(&stats_lock);
         if (!waiting && now-last_draw >= 350000) {
-            display_paint(false, 0, 0, rx_mv, 0, mhz);
+            display_paint(false, 0, 0, rx_mv, 0, mhz, drawn);
             waiting = true;
             ESP_LOGW("screen", "WAIT no fresh frame");
         }
@@ -73,7 +73,7 @@ static void lcd_task(void *arg)
             rx_mv = battery_read_mv();
             char rssi_label[12] = "--";
             if (!waiting) snprintf(rssi_label, sizeof(rssi_label), "%d", last_rssi);
-            if (waiting) display_paint(false, 0, 0, rx_mv, 0, mhz);
+            if (waiting) display_paint(false, 0, 0, rx_mv, 0, mhz, drawn);
             ESP_LOGI("screen", "LCD frames=%" PRIu32 " last=%" PRIu32 " fps=%u.%u packets=%" PRIu32
                      " errors=%" PRIu32 " RSSI=%s live=%d MHz=%u channels=0x%04x battery_mV=%u/%u", drawn, last_id, fps10/10, fps10%10,
                      packets, errors, rssi_label, !waiting, mhz, channels, waiting ? 0 : last_tx_mv, rx_mv);
