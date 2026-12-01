@@ -26,6 +26,8 @@ idf.py -p COM17 flash
 
 **烧录两块板.cmd** 用于还原 11 月 28 日双板实测的基线版本。它核对两块板的 MAC 后将 `firmware/` 下的归档镜像写入。该版本的测试条件、数据和原始日志见[双板实测记录](evidence/实测记录.md)。
 
+新版本也可以从仓库 **Actions → ESP32-S3 firmware** 的成功运行中下载。选择 `panoptes-FHSS-<提交号>`（跳频）或 `panoptes-FIX-2475-<提交号>`（固定 2475 MHz），解压到新目录。核对 `BUILD.txt` 的提交号与模式后，使用该目录中的脚本给两端烧录同一套镜像。仓库源码目录中的同名脚本和 Actions 压缩包中的脚本分别使用各自目录下的固件。
+
 ## 屏幕与串口
 
 - `LIVE` 表示屏幕正在更新。遮住镜头再移开，或者拍摄持续变化的秒表，可以直接观察实时画面。失去新画面约 350 ms 后会清屏并显示 `WAIT`。重新收到完整帧会自动恢复。
@@ -69,6 +71,19 @@ idf.py -p COM17 flash
 python tools/observe.py --replay evidence/fhss-recovery.log
 ```
 
+### 测量不同场景的 JPEG 大小
+
+将镜头对准要测的场景，在两端串口空闲时运行以下命令。相机确认后采集约 60 秒。静态画面、有人走动、纹理丰富或快速变化的画面各做一次，用不同文件名保存，便于对照。
+
+```sh
+python tools/observe.py --scene --out scene-static.log
+python tools/summarize.py scene-static.log
+```
+
+相机的 `SCENE` 统计采集到的有效 QVGA JPEG，包含超出单帧发送上限的图像和后续发送失败的图像。`samples` 是样本数，`invalid` 是未取得有效图像的次数，`oversized` 是超过 32768 字节的有效图像数。`p95_bytes` 取大小从小到大排序后第 ⌈0.95 × samples⌉ 个值。无样本或超过 1024 个样本时，P95 显示为 `n/a`；总字节数和最大值仍可用。
+
+普通双串口日志也可用 `python tools/summarize.py evidence/fixed-2475MHz.log` 汇总。接收端按各个完整 `WINDOW` 的实际时长加权计算平均帧率，发送端按自己的上报区间单独累计。旧固件没有记录的 JPEG 字节数显示为 `n/a`。指定串口采集时，汇总命令也须传入相同的 `--camera-port` 和 `--screen-port`。
+
 ## 当前硬件的扩展范围
 
 现有 ILI9341 显示 320×240，每端安装一片 E28。640×480 实际显示需要更高分辨率的屏幕；多射频并行或分集需要每端至少两片独立收发器。四节可拆卸并联、充电保护和续航由电源硬件及实测决定。本工程提供实时预览；TF 录制、远端回放和进度控制尚未实现，板载 TF 和 E28 的引脚复用仍需先核实。
@@ -82,5 +97,6 @@ python tools/observe.py --replay evidence/fhss-recovery.log
 ```sh
 cc -std=c11 -Wall -Wextra -Werror main/wire.c tests/wire_test.c -o /tmp/a3-wire-test && /tmp/a3-wire-test
 cc -std=c11 -Wall -Wextra -Werror tests/display_window_test.c -o /tmp/a3-window-test && /tmp/a3-window-test
+cc -std=c11 -Wall -Wextra -Werror tests/camera_scene_test.c -o /tmp/a3-scene-test && /tmp/a3-scene-test
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```

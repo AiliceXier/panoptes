@@ -1,4 +1,4 @@
-"""Capture both UARTs or evaluate the three-round RF recovery bench test."""
+"""Capture both UARTs, measure a camera scene or evaluate RF recovery."""
 import argparse
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -12,6 +12,8 @@ import time
 CAMERA_EVENT = re.compile(r"\((\d+)\) camera: BENCH (pause RF 10s|resume RF)\b")
 LCD_LIVE = re.compile(r"\((\d+)\) screen: LIVE frame=")
 LCD_STATS = re.compile(r"\((\d+)\) screen: LCD frames=(\d+).*? errors=(\d+).*? live=([01])\b")
+SCENE_RESULT = re.compile(r"camera: SCENE ms=(\d+) samples=(\d+) invalid=\d+ oversized=\d+ "
+                          r"jpeg_bytes=\d+ p95_bytes=(?:-1|\d+) max_bytes=\d+\b")
 # LCD stats run every 1 s. Allow 0.5 s for panel and task latency, below two report periods.
 MAX_LCD_REPORT_GAP_MS = 1500
 
@@ -47,6 +49,50 @@ def counter_delta(current, previous):
     """Forward change of a uint32 counter, rejecting a reset during the test."""
     delta = (current - previous) & 0xffffffff
     return delta if delta < (1 << 31) else None
+
+
+class SceneCapture:
+    def __init__(self, commands, camera_port):
+        self.commands = commands
+        self.camera_port = camera_port
+        self.phase = "wait_tx"
+        self.good = False
+        self.ack_deadline = None
+
+    def ack_timed_out(self, now):
+        return self.phase == "request" and now >= self.ack_deadline
+
+    def incomplete(self):
+        reason = {"wait_tx": "no camera TX report; check camera port",
+                  "request": "no SCENE start acknowledgement; check camera firmware",
+                  "collect": "missing 60 s camera SCENE result"}[self.phase]
+        return "INCOMPLETE scene: " + reason
+
+    def update(self, name, line, now):
+        if self.ack_timed_out(now):
+            reason = self.incomplete()
+            self.phase = "done"
+            return reason
+        if name != self.camera_port:
+            return None
+        if self.phase == "wait_tx" and "camera: TX frame=" in line:
+            self.commands.put(b"s")
+            self.phase = "request"
+            self.ack_deadline = now + 5
+            return "REQUEST 60 s camera scene"
+        if self.phase == "request" and "camera: SCENE start" in line:
+            self.phase = "collect"
+        elif self.phase in ("request", "collect") and "camera: SCENE busy" in line:
+            self.phase = "done"
+            return "INCOMPLETE scene: camera already measuring a scene"
+        elif self.phase == "collect" and "camera: SCENE ms=" in line:
+            self.phase = "done"
+            result = SCENE_RESULT.search(line)
+            if not result or int(result[1]) < 60000:
+                return "INCOMPLETE scene: malformed or short camera SCENE result"
+            self.good = True
+            return f"SCENE recorded samples={result[2]}"
+        return None
 
 
 class RecoveryTest:
@@ -176,10 +222,11 @@ def replay(path, test):
 def main():
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seconds", type=int, help="Capture duration or recovery deadline")
+    parser.add_argument("--seconds", type=int, help="Capture duration or measurement deadline")
     parser.add_argument("--out", type=Path, help="Capture output (default: bench.log)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovery", action="store_true", help="Send p to the camera for three RF pauses")
+    mode.add_argument("--scene", action="store_true", help="Send s for one 60 s camera JPEG size measurement")
     mode.add_argument("--replay", type=Path, help="Re-evaluate a recorded recovery log offline")
     parser.add_argument("--camera-port", default="COM17")
     parser.add_argument("--screen-port", default="COM18")
@@ -200,7 +247,14 @@ def main():
     except ImportError:
         parser.exit(1, "Live capture requires pyserial. Use the ESP-IDF Python environment.\n")
     messages, commands, stop = queue.Queue(), queue.Queue(), threading.Event()
-    test = RecoveryTest(commands, args.camera_port, args.screen_port) if args.recovery else None
+    test = None
+    duration = 70
+    if args.recovery:
+        test = RecoveryTest(commands, args.camera_port, args.screen_port)
+        duration = 245
+    elif args.scene:
+        test = SceneCapture(commands, args.camera_port)
+        duration = 75
     workers = [threading.Thread(target=read_port, args=(serial, name, messages, stop, outgoing))
                for name, outgoing in ((args.camera_port, commands), (args.screen_port, None))]
     failed = False
@@ -217,12 +271,14 @@ def main():
 
         for worker in workers:
             worker.start()
-        end = time.monotonic() + (args.seconds or (245 if args.recovery else 70))
+        end = time.monotonic() + (args.seconds or duration)
         try:
             while time.monotonic() < end:
                 try:
                     name, line, received = messages.get(timeout=0.25)
                 except queue.Empty:
+                    if args.scene and test.ack_timed_out(time.monotonic()):
+                        break
                     continue
                 write(received, name, line)
                 if line.startswith("SERIAL ERROR:"):
@@ -235,7 +291,8 @@ def main():
                     if test.phase == "done":
                         break
             if test and test.phase != "done":
-                write(time.monotonic(), "BENCH", f"INCOMPLETE round={test.round} phase={test.phase}")
+                reason = test.incomplete() if args.scene else f"INCOMPLETE round={test.round} phase={test.phase}"
+                write(time.monotonic(), "BENCH", reason)
         finally:
             stop.set()
             for worker in workers:

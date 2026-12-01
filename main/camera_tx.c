@@ -1,5 +1,6 @@
 #include "video.h"
 #include "board_pins.h"
+#include "camera_scene.h"
 #include "esp_camera.h"
 #include "esp_random.h"
 #include "driver/uart.h"
@@ -60,12 +61,22 @@ void camera_run(void)
     int64_t report = esp_timer_get_time(), last_sent_id = -1;
     unsigned sent = 0, dropped = 0, last_length = 0;
     unsigned report_sent = 0, report_bytes = 0;
+    static camera_scene_t scene;
+    int64_t scene_start = -1;
     for (;;) {
         int64_t start = esp_timer_get_time();
         uint8_t command;
-        if (uart_read_bytes(UART_NUM_0, &command, 1, 0) == 1 && command == 'p' && !pause_until) {
-            pause_until = start + 10000000;
-            ESP_LOGI("camera", "BENCH pause RF 10s; capture continues");
+        if (uart_read_bytes(UART_NUM_0, &command, 1, 0) == 1) {
+            if (command == 'p' && !pause_until) {
+                pause_until = start + 10000000;
+                ESP_LOGI("camera", "BENCH pause RF 10s; capture continues");
+            } else if (command == 's' && scene_start < 0) {
+                memset(&scene, 0, sizeof(scene));
+                scene_start = start;
+                ESP_LOGI("camera", "SCENE start");
+            } else if (command == 's') {
+                ESP_LOGI("camera", "SCENE busy");
+            }
         }
         if (pause_until && start >= pause_until) {
             pause_until = 0;
@@ -75,6 +86,17 @@ void camera_run(void)
         size_t len = fb ? fb->len : 0;
         bool jpeg = fb && fb->format == PIXFORMAT_JPEG && fb->width == VIDEO_W && fb->height == VIDEO_H &&
                     len >= 4 && fb->buf[0] == 0xff && fb->buf[1] == 0xd8;
+        if (scene_start >= 0) {
+            int64_t duration = esp_timer_get_time() - scene_start;
+            camera_scene_add(&scene, jpeg ? (uint32_t)len : 0);
+            if (duration >= SCENE_DURATION_US) {
+                ESP_LOGI("camera", "SCENE ms=%lld samples=%" PRIu32 " invalid=%" PRIu32 " oversized=%" PRIu32
+                         " jpeg_bytes=%" PRIu64 " p95_bytes=%" PRId64 " max_bytes=%" PRIu32,
+                         (long long)(duration/1000), scene.samples, scene.invalid, scene.oversized,
+                         scene.jpeg_bytes, camera_scene_p95(&scene), scene.max_bytes);
+                scene_start = -1;
+            }
+        }
         bool transmitted = false;
         if (jpeg && len <= MAX_JPEG) {
             if (!pause_until) {
