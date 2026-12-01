@@ -1,0 +1,36 @@
+{
+  "_setup": "三轮均使用主办方统一提供、经验证确实能切断本系统链路的带盖金属屏蔽盒时，填 official_verified_box=true。记录本组三轮两端是否用电池。每轮记录 10 m 现场布点和无遮挡条件，先确认正常传输实时画面。布尔值用 true 或 false，未测留 null。",
+  "official_verified_box": null, "camera_battery": null, "screen_battery": null,
+  "_timeline": "recording 填来源录像的唯一标识。每轮的全部时刻均为在该录像同一真实拍摄时轴上从 0 起计的整数毫秒（慢放时长先换算）。同一长录像可覆盖三个不重叠的测试段，请使用相同标识和各自原始时间。三轮可使用不同录像。",
+  "_test": "保持摄像头供电，将摄像头连同天线全部放入盒内并合盖。loss_confirmed_ms 是合盖后确认链路实际中断、且确认一直维持断链直到开盖的起点。box_open_ms 填解除屏蔽时刻。first_fresh_frame_ms 填 LCD 首次出现新实时画面的时刻。若到观测结束仍无新图，改填 no_fresh_through_ms。确认全程没有人工重启或重新配对时，填 automatic_recovery=true。",
+  "_review": "从 first_fresh_frame_ms 立即起算 60000 ms。完整审片后 visual_review_complete=true；无异常填 []，否则 invalid_intervals 填各段在原录像中的起止，例如 [{\"start_ms\": 23100, \"end_ms\": 24900, \"reason\": \"冻结\"}]。黑屏、冻结和明显花屏均标注。lcd_count 填窗口两端毫秒和屏显 N 原值，确认此间接收板未重启、计数未回绕时填 uninterrupted=true。",
+  "rounds": [
+    {
+      "recording": null, "recording_ms": null,
+      "distance_m": null, "unobstructed": null, "live_scene_confirmed": null,
+      "powered_camera_and_antenna_enclosed": null, "automatic_recovery": null,
+      "loss_confirmed_ms": null, "box_open_ms": null,
+      "first_fresh_frame_ms": null, "no_fresh_through_ms": null,
+      "visual_review_complete": null, "invalid_intervals": null,
+      "lcd_count": {"start_ms": null, "end_ms": null, "start_n": null, "end_n": null, "uninterrupted": null}
+    },
+    {
+      "recording": null, "recording_ms": null,
+      "distance_m": null, "unobstructed": null, "live_scene_confirmed": null,
+      "powered_camera_and_antenna_enclosed": null, "automatic_recovery": null,
+      "loss_confirmed_ms": null, "box_open_ms": null,
+      "first_fresh_frame_ms": null, "no_fresh_through_ms": null,
+      "visual_review_complete": null, "invalid_intervals": null,
+      "lcd_count": {"start_ms": null, "end_ms": null, "start_n": null, "end_n": null, "uninterrupted": null}
+    },
+    {
+      "recording": null, "recording_ms": null,
+      "distance_m": null, "unobstructed": null, "live_scene_confirmed": null,
+      "powered_camera_and_antenna_enclosed": null, "automatic_recovery": null,
+      "loss_confirmed_ms": null, "box_open_ms": null,
+      "first_fresh_frame_ms": null, "no_fresh_through_ms": null,
+      "visual_review_complete": null, "invalid_intervals": null,
+      "lcd_count": {"start_ms": null, "end_ms": null, "start_n": null, "end_n": null, "uninterrupted": null}
+    }
+  ]
+}

@@ -1,7 +1,31 @@
+#include <stdio.h>
 #include <string.h>
+#include "esp_app_desc.h"
 #include "esp_mac.h"
 #include "esp_log.h"
 #include "video.h"
+
+static void log_firmware(const char *role)
+{
+    const esp_app_desc_t *app = esp_app_get_description();
+    // elf2image fills this descriptor after linking. Read the bytes from flash.
+    const volatile uint8_t *digest = app->app_elf_sha256;
+    static const char hex[] = "0123456789abcdef";
+    char elf_sha256[2 * sizeof(app->app_elf_sha256) + 1];
+    for (size_t i = 0; i < sizeof(app->app_elf_sha256); ++i) {
+        uint8_t byte = digest[i];
+        elf_sha256[2 * i] = hex[byte >> 4];
+        elf_sha256[2 * i + 1] = hex[byte & 15];
+    }
+    elf_sha256[sizeof(elf_sha256) - 1] = '\0';
+#ifdef CONFIG_A3_FHSS
+    const char *mode = "FHSS";
+#else
+    char mode[16];
+    snprintf(mode, sizeof(mode), "FIX-%u", radio_channel(0));
+#endif
+    ESP_LOGI("video", "%s board running a3_video mode=%s elf_sha256=%s", role, mode, elf_sha256);
+}
 
 void app_main(void)
 {
@@ -14,8 +38,9 @@ void app_main(void)
         ESP_LOGE("video", "Unassigned board %02x:%02x:%02x:%02x:%02x:%02x", MAC2STR(mac));
         return;
     }
-    ESP_LOGI("video", "%s board running a3_video", camera ? "CAMERA" : "DISPLAY");
+    log_firmware(camera ? "CAMERA" : "DISPLAY");
     battery_init();
+    radio_bus_init();
     if (camera) camera_run();
     else receiver_run();
 }

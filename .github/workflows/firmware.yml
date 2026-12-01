@@ -1,0 +1,109 @@
+name: ESP32-S3 firmware
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check host regressions
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror main/wire.c tests/wire_test.c -o /tmp/a3-wire && /tmp/a3-wire
+          cc -std=c11 -Wall -Wextra -Werror -Imain/semtech main/radio_startup.c main/semtech/sx128x.c tests/radio_startup_test.c -o /tmp/a3-radio && /tmp/a3-radio
+          cc -std=c11 -Wall -Wextra -Werror tests/display_window_test.c -o /tmp/a3-window && /tmp/a3-window
+          cc -std=c11 -Wall -Wextra -Werror tests/display_strips_test.c -o /tmp/a3-strips && /tmp/a3-strips
+          cc -std=c11 -Wall -Wextra -Werror tests/camera_scene_test.c -o /tmp/a3-scene && /tmp/a3-scene
+          python3 -m unittest discover -s tests -p 'test_*.py'
+
+  build:
+    name: ESP-IDF 5.5.5 / ${{ matrix.mode }}
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [FHSS, FIX-2475]
+    env:
+      RADIO_MODE: ${{ matrix.mode }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Build both-board firmware
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          config=sdkconfig.defaults
+          if [[ "$RADIO_MODE" == FIX-2475 ]]; then
+            printf '%s\n' 'CONFIG_A3_FHSS=n' 'CONFIG_A3_FIXED_MHZ=2475' > sdkconfig.ci-fixed
+            config="$config;sdkconfig.ci-fixed"
+          fi
+          docker run --rm -v "$PWD:/project" -w /project \
+            -e IDF_GIT_SAFE_DIR=/project -e IDF_TARGET=esp32s3 -e SDKCONFIG_DEFAULTS="$config" \
+            espressif/idf:v5.5.5 idf.py build
+
+      - name: Check radio configuration and collect flash files
+        shell: bash
+        run: |
+          if [[ "$RADIO_MODE" == FHSS ]]; then
+            jq -e '.A3_FHSS == true' build/config/sdkconfig.json
+          else
+            jq -e '.A3_FHSS == false and .A3_FIXED_MHZ == 2475' build/config/sdkconfig.json
+          fi
+          mkdir -p package/firmware package/tools package/docs
+          (
+            cd build
+            cp flash_args ../package/firmware/
+            jq -er '.flash_files[]' flasher_args.json | while IFS= read -r image; do
+              mkdir -p "../package/firmware/$(dirname "$image")"
+              cp "$image" "../package/firmware/$image"
+            done
+          )
+          cp tools/flash_pair.py tools/observe.py tools/summarize.py \
+            tools/field_report.py tools/field_record.example.json tools/field_recovery.example.json package/tools/
+          cp '烧录两块板.cmd' QUICKSTART.md package/
+          cp docs/FINAL_PRODUCT.md package/docs/
+          elf_sha256=$(sha256sum build/a3_video.elf | cut -d ' ' -f 1)
+          # ESP-IDF 5.5.5 calls elf2image with --elf-sha256-offset 0xb0 for apps.
+          image_elf_sha256=$(od -An -v -tx1 -j 176 -N 32 package/firmware/a3_video.bin | tr -d '[:space:]')
+          test "$image_elf_sha256" = "$elf_sha256"
+          {
+            printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE"
+            printf 'elf_sha256=%s\n' "$elf_sha256"
+            printf 'source=%s/%s/commit/%s\n' "$GITHUB_SERVER_URL" "$SOURCE_REPOSITORY" "$SOURCE_SHA"
+            printf 'build=%s/%s/actions/runs/%s/attempts/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } > package/BUILD.txt
+          cd package
+          { printf '%s\0' BUILD.txt; find firmware -type f -print0; } |
+            sort -z | xargs -0 sha256sum > SHA256SUMS
+          python3 -B tools/flash_pair.py --check-only
+          # Each untouched record is valid input with no measured results (exit 1).
+          check_empty_record() {
+            local status=0
+            python3 -B tools/field_report.py "$@" > "$RUNNER_TEMP/field-report.txt" || status=$?
+            test "$status" -eq 1
+            grep -Fq '[INCOMPLETE]' "$RUNNER_TEMP/field-report.txt"
+          }
+          check_empty_record tools/field_record.example.json
+          check_empty_record --recovery tools/field_recovery.example.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panoptes-${{ matrix.mode }}-${{ env.SOURCE_SHA }}
+          path: package/
+          if-no-files-found: error
