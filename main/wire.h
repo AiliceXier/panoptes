@@ -16,7 +16,12 @@ typedef struct {
 _Static_assert(sizeof(video_packet_t) == 248 && offsetof(video_packet_t, data) == 20, "wire layout");
 
 typedef struct {
+    uint32_t assembled, xor_repaired, partial_abandoned;
+} assembly_counts_t;
+
+typedef struct {
     uint8_t *jpeg;
+    assembly_counts_t counts;
     uint32_t session, previous_session, frame_id, crc32;
     uint16_t length;
     uint8_t received, seen[MAX_PARTS], parity[CHUNK];

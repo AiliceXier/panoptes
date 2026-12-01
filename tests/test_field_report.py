@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.field_report import field_report
+from tools.field_report import field_report, recovery_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,7 +76,7 @@ class FieldReportTests(unittest.TestCase):
         self.assertIn("完整样本 1/2", report)
 
     def test_short_distance_and_unverified_resolution(self):
-        data = dict(record(), distance_m=9.9, resolution_px=[None, None])
+        data = dict(record(), distance_m=9.9, live_scene_confirmed=None, resolution_px=[None, None])
         report, code = field_report(data)
         self.assertEqual(code, 1)
         self.assertIn("[FAIL] 1.3", report)
@@ -108,6 +108,155 @@ class FieldReportTests(unittest.TestCase):
                                             capture_output=True).returncode, 2)
             source.write_text("?", encoding="utf-8")
             self.assertEqual(subprocess.run(cli + [str(source)], capture_output=True).returncode, 2)
+
+
+def measured_round(recording, loss=3000, hold=10000, recovery=5000, bad=6000, frames=600):
+    opened = loss + hold
+    fresh = opened + recovery
+    return {
+        "recording": recording, "recording_ms": 300000, "distance_m": 10,
+        "unobstructed": True, "live_scene_confirmed": True,
+        "powered_camera_and_antenna_enclosed": True, "automatic_recovery": True,
+        "loss_confirmed_ms": loss, "box_open_ms": opened, "first_fresh_frame_ms": fresh,
+        "visual_review_complete": True,
+        "invalid_intervals": [{"start_ms": fresh, "end_ms": fresh + bad, "reason": "冻结"}],
+        "lcd_count": {"start_ms": fresh, "end_ms": fresh + 60000, "start_n": 170,
+                      "end_n": 170 + frames, "uninterrupted": True},
+    }
+
+
+def recovery_record():
+    return {"official_verified_box": True, "camera_battery": True, "screen_battery": True,
+            "rounds": [measured_round(f"round-{i}.mp4") for i in range(1, 4)]}
+
+
+class RecoveryReportTests(unittest.TestCase):
+    def test_three_independent_rounds_at_inclusive_limits(self):
+        data = recovery_record()
+        for sample in data["rounds"]:
+            sample["invalid_intervals"].append({"start_ms": sample["loss_confirmed_ms"],
+                                                "end_ms": sample["first_fresh_frame_ms"],
+                                                "reason": "遮挡期间黑屏"})
+        report, code = recovery_report(data)
+        self.assertEqual(code, 0, report)
+        for number in range(1, 4):
+            self.assertIn(f"[PASS] 第 {number} 轮", report)
+        self.assertIn("[PASS] 2.5 三轮实体遮挡恢复", report)
+
+    def test_each_round_must_satisfy_every_threshold_without_averaging(self):
+        for criterion in ({"hold": 9999}, {"recovery": 5001}, {"bad": 6001}, {"frames": 599}):
+            with self.subTest(criterion=criterion):
+                data = recovery_record()
+                for index in (0, 2):
+                    data["rounds"][index] = measured_round(f"good-{index}.mp4", hold=12000,
+                                                            recovery=1000, bad=10, frames=900)
+                data["rounds"][1] = measured_round("borderline.mp4", **criterion)
+                report, code = recovery_report(data)
+                self.assertEqual(code, 1, report)
+                self.assertIn("[PASS] 第 1 轮", report)
+                self.assertIn("[FAIL] 第 2 轮", report)
+                self.assertIn("[PASS] 第 3 轮", report)
+                self.assertIn("[FAIL] 2.5 三轮实体遮挡恢复", report)
+
+    def test_manual_restart_precludes_automatic_recovery(self):
+        data = recovery_record()
+        data["rounds"][2]["automatic_recovery"] = False
+        report, code = recovery_report(data)
+        self.assertEqual(code, 1, report)
+        self.assertIn("[FAIL] 第 3 轮", report)
+        self.assertIn("[FAIL] 2.5 三轮实体遮挡恢复", report)
+
+    def test_no_fresh_frame_at_the_deadline_needs_continuous_observation(self):
+        data = recovery_record()
+        sample = data["rounds"][0]
+        sample.update(first_fresh_frame_ms=None, lcd_count=None, invalid_intervals=None)
+        for elapsed, verdict in ((4999, "INCOMPLETE"), (5000, "FAIL")):
+            with self.subTest(elapsed=elapsed):
+                sample["no_fresh_through_ms"] = sample["box_open_ms"] + elapsed
+                report, code = recovery_report(data)
+                self.assertEqual(code, 1, report)
+                self.assertIn(f"[{verdict}] 第 1 轮", report)
+                self.assertIn(f"[{verdict}] 2.5 三轮实体遮挡恢复", report)
+        sample["first_fresh_frame_ms"] = sample["box_open_ms"] + 3000
+        with self.assertRaises(ValueError):
+            recovery_report(data)
+
+    def test_official_field_conditions_required(self):
+        for key, value in (("official_verified_box", False), ("distance_m", 9.9),
+                           ("unobstructed", False), ("live_scene_confirmed", False),
+                           ("powered_camera_and_antenna_enclosed", False)):
+            with self.subTest(key=key):
+                data = recovery_record()
+                subject = data if key == "official_verified_box" else data["rounds"][1]
+                subject[key] = value
+                report, code = recovery_report(data)
+                self.assertEqual(code, 1, report)
+                self.assertNotIn("[PASS] 2.5 三轮实体遮挡恢复", report)
+
+    def test_missing_round_or_incomplete_evidence_cannot_pass(self):
+        for missing in ("round", "end_n", "uninterrupted", "same_window", "review",
+                        "recording_ms"):
+            with self.subTest(missing=missing):
+                data = recovery_record()
+                sample = data["rounds"][0]
+                if missing == "round":
+                    data["rounds"].pop()
+                elif missing in ("end_n", "uninterrupted"):
+                    sample["lcd_count"].pop(missing)
+                elif missing == "same_window":
+                    sample["lcd_count"]["start_ms"] += 1
+                    sample["lcd_count"]["end_ms"] += 1
+                elif missing == "review":
+                    sample["visual_review_complete"] = False
+                else:
+                    sample["recording_ms"] = sample["first_fresh_frame_ms"] + 59999
+                report, code = recovery_report(data)
+                self.assertEqual(code, 1, report)
+                self.assertIn("[INCOMPLETE] 2.5 三轮实体遮挡恢复", report)
+
+    def test_power_source_is_context_for_recovery_when_powered_enclosure_is_confirmed(self):
+        data = recovery_record()
+        data.pop("camera_battery")
+        report, code = recovery_report(data)
+        self.assertEqual(code, 0, report)
+        self.assertIn("摄像头用电池=待记录", report)
+
+    def test_single_recording_can_supply_three_separate_rounds(self):
+        data = recovery_record()
+        data["rounds"] = [measured_round("whole.mp4", loss=3000 + 80000 * i) for i in range(3)]
+        report, code = recovery_report(data)
+        self.assertEqual(code, 0, report)
+        self.assertIn("[PASS] 2.5 三轮实体遮挡恢复", report)
+        # The first observation ends at 78000. Even overlapping only its
+        # final 1 ms with the next confirmed loss reuses test time.
+        for second_loss in (3000, 77999):
+            with self.subTest(second_loss=second_loss):
+                data["rounds"][1] = measured_round("whole.mp4", loss=second_loss)
+                report, code = recovery_report(data)
+                self.assertEqual(code, 1, report)
+                self.assertIn("[INCOMPLETE] 2.5 三轮实体遮挡恢复", report)
+
+    def test_impossible_chronology_and_invalid_types_raise(self):
+        for override in ({"box_open_ms": 2999}, {"first_fresh_frame_ms": 12999},
+                         {"loss_confirmed_ms": True}, {"automatic_recovery": "true"}):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                data = recovery_record()
+                data["rounds"][1].update(override)
+                recovery_report(data)
+
+    def test_recovery_cli_blank_and_completed_record(self):
+        cli = [sys.executable, str(ROOT / "tools/field_report.py"), "--recovery"]
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "recovery.json"
+            source.write_text(json.dumps(recovery_record()), encoding="utf-8")
+            output = Path(temp) / "recovery.txt"
+            for path, expected in ((ROOT / "tools/field_recovery.example.json", 1), (source, 0)):
+                with self.subTest(expected=expected):
+                    result = subprocess.run(cli + [str(path), "--out", str(output)], capture_output=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual(result.stdout, output.read_bytes())
+                    verdict = "INCOMPLETE" if expected else "PASS"
+                    self.assertIn(f"[{verdict}] 2.5 三轮实体遮挡恢复", result.stdout.decode())
 
 
 if __name__ == "__main__":

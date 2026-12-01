@@ -8,6 +8,7 @@ import sys
 
 FIELDS = re.compile(r"(?:^|\s)([a-z][a-z0-9_]*)=(-?\d+)(?=\s|$)")
 ANSI = re.compile(r"\x1b\[[\d;]*m")
+RX_STAGE_FIELDS = ("assembled", "xor_repaired", "partial_abandoned", "queue_dropped")
 
 
 def ratio(numerator, denominator):
@@ -48,6 +49,8 @@ def require(fields, names, line_number):
 def summarize(rows, camera_port, screen_port, out):
     windows = total_ms = displayed = worst_gap = tx_reports = scenes = 0
     rx_payload, tx_payload = Payload(), Payload()
+    stage_windows = 0
+    stage_totals = dict.fromkeys(RX_STAGE_FIELDS, 0)
     for line_number, row in enumerate(rows, 1):
         parts = ANSI.sub("", row).split(maxsplit=2)
         if len(parts) != 3:
@@ -70,9 +73,18 @@ def summarize(rows, camera_port, screen_port, out):
                 require(fields, ("jpeg_bytes",), line_number)
                 size = fields["jpeg_bytes"]
                 rx_payload.add(ms, frames, size)
+            stages = ""
+            if any(f" {key}=" in message for key in RX_STAGE_FIELDS):
+                require(fields, RX_STAGE_FIELDS, line_number)
+                if fields["xor_repaired"] > fields["assembled"]:
+                    raise ValueError(f"line {line_number}: more XOR repairs than assembled frames")
+                stage_windows += 1
+                for key in RX_STAGE_FIELDS:
+                    stage_totals[key] += fields[key]
+                stages = " " + " ".join(f"{key}={fields[key]}" for key in RX_STAGE_FIELDS)
             print(f"RX window={windows} at={stamp} ms={ms} displayed={frames} "
                   f"mean_fps={ratio(1000 * frames, ms)} max_gap_ms={gap} "
-                  f"jpeg_kbit_s={ratio(8 * size, ms) if size is not None else 'n/a'}", file=out)
+                  f"jpeg_kbit_s={ratio(8 * size, ms) if size is not None else 'n/a'}{stages}", file=out)
         elif port == camera_port and "camera: TX frame=" in message:
             tx_reports += 1
             fields = read_fields(message)
@@ -100,6 +112,8 @@ def summarize(rows, camera_port, screen_port, out):
     else:
         print("RX total windows=0 (no complete LCD WINDOW record)", file=out)
     print(f"RX JPEG windows_with_bytes={rx_payload.reports}/{windows} {rx_payload.describe()}", file=out)
+    stages = " ".join(f"{k}={v if stage_windows else 'n/a'}" for k, v in stage_totals.items())
+    print(f"RX stages windows_with_counts={stage_windows}/{windows} {stages}", file=out)
     print(f"TX intervals_with_totals={tx_payload.reports}/{tx_reports} {tx_payload.describe()}", file=out)
     print(f"TX completed_scenes={scenes}", file=out)
     return 0 if windows or scenes or tx_payload.reports else 1

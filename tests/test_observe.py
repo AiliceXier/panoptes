@@ -2,10 +2,13 @@ import queue
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from tools.observe import RecoveryTest
+from tools.observe import RecoveryTest, main
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +16,70 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def lcd_stats(tick, frames, errors=0, live=1):
     return f"I ({tick}) screen: LCD frames={frames} last=1 errors={errors} RSSI=-38 live={live}"
+
+
+class CaptureTests(unittest.TestCase):
+    def run_capture(self, camera_lines, screen_lines):
+        inputs = {"cam": camera_lines, "lcd": screen_lines}
+
+        class FakeSerial:
+            def __init__(self, port, baudrate, timeout):
+                self.port = port
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def open(self):
+                self.lines = iter(inputs[self.port])
+
+            def readline(self):
+                time.sleep(0.01)
+                return next(self.lines, "").encode()
+
+            def write(self, data):
+                raise AssertionError(f"plain capture sent command {data!r}")
+
+        serial = SimpleNamespace(Serial=FakeSerial, SerialException=OSError)
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "capture.log"
+            args = ["observe.py", "--seconds", "1", "--out", str(output),
+                    "--camera-port", "cam", "--screen-port", "lcd"]
+            with patch.dict(sys.modules, serial=serial), patch.object(sys, "argv", args), patch.object(sys, "stdout"):
+                code = main()
+            return code, output.read_text(encoding="utf-8")
+
+    def test_silent_ports_and_boot_only_capture_fail(self):
+        for lines in ([], ["I (101) video: DISPLAY board running a3_video\n"]):
+            with self.subTest(lines=lines):
+                code, log = self.run_capture([], lines)
+                self.assertEqual(code, 1)
+                self.assertIn("INCOMPLETE capture: no camera TX report on cam", log)
+                self.assertIn("no screen LCD report on lcd", log)
+
+    def test_short_capture_needs_both_reports_on_correct_ports(self):
+        rows = (ROOT / "evidence" / "fixed-2475MHz.log").read_text(encoding="utf-8").splitlines()
+        lcd = [rows[0].split(" ", 2)[2] + "\n"]
+        tx = [rows[1].split(" ", 2)[2] + "\n"]
+        for camera, screen, reason in ((tx, [], "no screen LCD report on lcd"),
+                                       ([], lcd, "no camera TX report on cam"),
+                                       (lcd, tx, "ports reversed: camera TX on lcd, screen LCD on cam")):
+            with self.subTest(reason=reason):
+                code, log = self.run_capture(camera, screen)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, log)
+        code, log = self.run_capture(tx, lcd)
+        self.assertEqual(code, 0)
+        self.assertIn(tx[0], log)
+        self.assertIn(lcd[0], log)
+
+    def test_valid_waiting_boards_do_not_require_displayed_frames(self):
+        code, log = self.run_capture(["I (1000) camera: TX frame=-1 jpeg=0 bytes sent=0\n"],
+                                     [lcd_stats(1010, 0, live=0) + "\n"])
+        self.assertEqual(code, 0)
+        self.assertIn("live=0", log)
 
 
 class RecoveryTests(unittest.TestCase):

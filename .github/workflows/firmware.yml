@@ -73,20 +73,29 @@ jobs:
             done
           )
           cp tools/flash_pair.py tools/observe.py tools/summarize.py \
-            tools/field_report.py tools/field_record.example.json package/tools/
+            tools/field_report.py tools/field_record.example.json tools/field_recovery.example.json package/tools/
           cp '烧录两块板.cmd' QUICKSTART.md package/
           cp docs/FINAL_PRODUCT.md package/docs/
+          elf_sha256=$(sha256sum build/a3_video.elf | cut -d ' ' -f 1)
+          # ESP-IDF 5.5.5 calls elf2image with --elf-sha256-offset 0xb0 for apps.
+          image_elf_sha256=$(od -An -v -tx1 -j 176 -N 32 package/firmware/a3_video.bin | tr -d '[:space:]')
+          test "$image_elf_sha256" = "$elf_sha256"
           {
             printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE"
+            printf 'elf_sha256=%s\n' "$elf_sha256"
             printf 'source=%s/%s/commit/%s\n' "$GITHUB_SERVER_URL" "$SOURCE_REPOSITORY" "$SOURCE_SHA"
             printf 'build=%s/%s/actions/runs/%s/attempts/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           } > package/BUILD.txt
           cd package
-          # An untouched record is valid input but has no measured results (exit 1).
-          status=0
-          python3 -B tools/field_report.py tools/field_record.example.json > "$RUNNER_TEMP/field-report.txt" || status=$?
-          test "$status" -eq 1
-          grep -Fq '[INCOMPLETE]' "$RUNNER_TEMP/field-report.txt"
+          # Each untouched record is valid input with no measured results (exit 1).
+          check_empty_record() {
+            local status=0
+            python3 -B tools/field_report.py "$@" > "$RUNNER_TEMP/field-report.txt" || status=$?
+            test "$status" -eq 1
+            grep -Fq '[INCOMPLETE]' "$RUNNER_TEMP/field-report.txt"
+          }
+          check_empty_record tools/field_record.example.json
+          check_empty_record --recovery tools/field_recovery.example.json
 
       - uses: actions/upload-artifact@v4
         with:

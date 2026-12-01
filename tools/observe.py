@@ -10,6 +10,7 @@ import time
 
 
 CAMERA_EVENT = re.compile(r"\((\d+)\) camera: BENCH (pause RF 10s|resume RF)\b")
+CAMERA_TX = re.compile(r"\bcamera: TX frame=-?\d+\b")
 LCD_LIVE = re.compile(r"\((\d+)\) screen: LIVE frame=")
 LCD_STATS = re.compile(r"\((\d+)\) screen: LCD frames=(\d+).*? errors=(\d+).*? live=([01])\b")
 RECOVERY_TICK = re.compile(r"\((\d+)\) (?:camera|screen): "
@@ -51,6 +52,21 @@ def counter_delta(current, previous):
     """Forward change of a uint32 counter, rejecting a reset during the test."""
     delta = (current - previous) & 0xffffffff
     return delta if delta < (1 << 31) else None
+
+
+def capture_problem(camera_port, screen_port, tx_ports, lcd_ports):
+    if tx_ports == {screen_port} and lcd_ports == {camera_port}:
+        return (f"ports reversed: camera TX on {screen_port}, screen LCD on {camera_port}. "
+                "Swap --camera-port and --screen-port")
+    missing = []
+    for label, expected, seen in (("camera TX", camera_port, tx_ports),
+                                  ("screen LCD", screen_port, lcd_ports)):
+        if expected not in seen:
+            detail = f"no {label} report on {expected}"
+            if seen:
+                detail += f" (seen on {', '.join(sorted(seen))})"
+            missing.append(detail)
+    return "; ".join(missing)
 
 
 class SceneCapture:
@@ -285,6 +301,7 @@ def main():
     workers = [threading.Thread(target=read_port, args=(serial, name, messages, stop, outgoing))
                for name, outgoing in ((args.camera_port, commands), (args.screen_port, None))]
     failed = False
+    tx_ports, lcd_ports = set(), set()
     with (args.out or Path("bench.log")).open("w", encoding="utf-8") as log:
         # Keep replay on the same clock as live evaluation if the host clock is adjusted.
         start_wall = datetime.now()
@@ -318,9 +335,19 @@ def main():
                         write(stamp, "BENCH", result)
                     if test.phase == "done":
                         break
+                else:
+                    if CAMERA_TX.search(line):
+                        tx_ports.add(name)
+                    if LCD_STATS.search(line):
+                        lcd_ports.add(name)
             if test and test.phase != "done":
                 reason = test.incomplete() if args.scene else f"INCOMPLETE round={test.round} phase={test.phase}"
                 write(time.monotonic(), "BENCH", reason)
+            elif test is None and not failed:
+                reason = capture_problem(args.camera_port, args.screen_port, tx_ports, lcd_ports)
+                if reason:
+                    failed = True
+                    write(time.monotonic(), "BENCH", f"INCOMPLETE capture: {reason}")
         finally:
             stop.set()
             for worker in workers:

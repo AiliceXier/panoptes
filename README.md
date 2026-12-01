@@ -30,7 +30,7 @@ idf.py -p COM17 flash
 
 **烧录两块板.cmd** 用于还原 11 月 28 日双板实测的基线版本。它核对两块板的 MAC 后将 `firmware/` 下的归档镜像写入。该版本的测试条件、数据和原始日志见[双板实测记录](evidence/实测记录.md)。
 
-新版本也可以从[分支构建记录](https://github.com/thth1199/panoptes/actions?query=branch%3Acodex%2Fa3-link-validation)中下载。选择 `panoptes-FHSS-<提交号>`（跳频）或 `panoptes-FIX-2475-<提交号>`（固定 2475 MHz），解压到新目录。核对 `BUILD.txt` 的提交号与模式后，使用该目录中的脚本给两端烧录同一套镜像。带 `QUICKSTART.md` 的固件包也可在同一目录采集、回放和汇总新日志。
+新版本也可以从[分支构建记录](https://github.com/thth1199/panoptes/actions?query=branch%3Acodex%2Fa3-link-validation)中下载。选择 `panoptes-FHSS-<提交号>`（跳频）或 `panoptes-FIX-2475-<提交号>`（固定 2475 MHz），解压到新目录。核对 `BUILD.txt` 的提交号与模式后，使用该目录中的脚本给两端烧录同一套镜像。本版两端的启动行都打印 `mode` 与 64 位十六进制 `elf_sha256`。与包内 `BUILD.txt` 核对可以识别错烧的版本或模式。
 
 ## 屏幕与串口
 
@@ -41,13 +41,24 @@ idf.py -p COM17 flash
 - 屏幕端的 `LCD frames` 只在整帧 CRC32 通过、解码为 320×240 且 LCD 像素传输完成后才加一。`last` 是刚显示的摄像头帧序号，丢帧时可以跳号。`errors` 统计交给解码任务后校验或解码失败的帧。进入 `WAIT` 后串口显示 `RSSI=--`，远端电量采样记为 0。
 - 从开机首次画出 `WAIT` 起，屏幕端每约 60 秒输出一个 `WINDOW`。用 `displayed × 1000 / ms` 计算平均显示 fps，用 `8 × jpeg_bytes / ms` 计算实际显示的 JPEG 净荷率（kbit/s）。有显示帧时，`jpeg_bytes / displayed` 是平均每张显示图像的压缩大小。计数只含已显示图像的 JPEG 数据。跨窗口的断流按落入各窗口的时长分别计入 `max_gap_ms`，整窗无图也会输出记录。
 
+每个新 `WINDOW` 也会输出接收端四个计数。
+
+| 字段 | 统计的事件 |
+| --- | --- |
+| `assembled` | 收齐或补齐的完整 JPEG 候选帧，后面还要通过 CRC 和解码。 |
+| `xor_repaired` | 上项中用 XOR 补回一个缺片的帧。 |
+| `partial_abandoned` | 已收到部分分片，但被新的有效帧或新会话取代的残帧。完全未收到的帧和仍在等后续分片的帧不在此数。 |
+| `queue_dropped` | 已组好但在显示前被新帧替换，或因无可用缓冲而未进入显示队列的帧。 |
+
+`summarize.py` 分窗及汇总给出这些值。旧日志显示无覆盖，解码和刷屏可能跨越窗口边界。
+
 ## 无线与图像实现
 
 - SX1281 工作在专用 GFSK 模式，原始空口速率 2 Mbit/s、标称接收带宽 2.4 MHz、发射功率设置 0 dBm。这是视频固件的调制方式。之前的 1 包/秒 LoRa 固件用于验证焊接和小包传输。[Semtech SX1281 器件资料](https://www.semtech.com/products/wireless-rf/lora-connect/sx1281)
-- 跳频模式 `FHSS` 每帧换一次频点，使用 2405～2480 MHz 间隔 5 MHz 的 16 个频点，以打乱顺序遍历。接收器用当前频点上实际推进组帧的分片计算下一频点。重复分片和已过期的帧尾会被忽略，失步后在 2405 MHz 重新捕获。串口 `channels=0xffff` 表示本次开机以来在全部 16 个频点收到过有效包。
+- 跳频模式 `FHSS` 每帧换一次频点，使用 2405～2480 MHz 间隔 5 MHz 的 16 个频点，以打乱顺序遍历。接收器用当前频点上实际推进组帧的分片计算下一频点。重复分片和已过期的帧尾会被忽略，失步后转到会合点监听，冷启动首选 2405 MHz。连续约 2 秒仍无有效分片会轮换候选频点，下次失锁优先沿用已奏效的会合点。对于此前漏过的下一跳，接收端仍先监听；若再度静默，根据已收到帧的间隔提前尝试后继频点。串口 `channels=0xffff` 表示本次开机以来在全部 16 个频点收到过有效包。
 - 如需定频，在「ESP-IDF: SDK Configuration Editor → A3 video link」关闭跳频，设置中心频率 2405～2480 MHz、步进 1 MHz，保存后重新烧录两块板。固定模式屏幕标注 `FIX`，默认 2475 MHz。两种模式的显示分辨率均为 1 MHz。天线、射频检测接口及频谱仪测量需要整机验证。
 - 每个无线包 248 字节，其中 228 字节承载 JPEG 数据。包中含协议版本、启动会话、帧号、帧长、分片序号和整帧 CRC32。无线芯片检查包 CRC。每帧附加一个异或校验分片，允许恢复一个丢失的数据分片。更严重的损失会跳过该帧，接收端继续等待下一张新画面。
-- 接收和显示使用独立任务及有界缓冲区。显示繁忙时取最新完整帧，避免旧画面依次排队增加延迟。摄像头根据 JPEG 大小和发送耗时调整压缩质量。
+- 接收和显示使用独立任务及有界缓冲区。显示繁忙时取最新完整帧，避免旧画面依次排队增加延迟。摄像头申请两个各 64 KiB 的 PSRAM 采集缓冲，发送上限 32 KiB。常规画质调节使用八张成功发送帧的平均大小和工作耗时；可读到的超限 JPEG 立即请求更强压缩。P95 统计驱动实际交付的帧。未完整进入采集缓冲的图像无法量出原始帧长。[锁定的相机驱动实现](https://github.com/espressif/esp32-camera/blob/b3f7fe802f41f17fd7a104d517c53f1f62c8414d/driver/cam_hal.c#L613-L628)
 
 ## 两端电量
 
@@ -75,6 +86,8 @@ idf.py -p COM17 flash
 ```sh
 python tools/observe.py --replay evidence/fhss-recovery.log
 ```
+
+**正式三轮实体屏蔽盒。** 复制填写 `tools/field_recovery.example.json`，运行 `python tools/field_report.py --recovery box.json --out box.txt`。每轮按本轮首幅新实时画面开始算随后 60 秒；同一份长录像需使用不同的时间段。
 
 ### 测量不同场景的 JPEG 大小
 

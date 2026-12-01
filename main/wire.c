@@ -31,7 +31,9 @@ fragment_result_t assemble_fragment(assembly_t *a, const video_packet_t *p)
             previous_session = a->previous_session;
         }
         uint8_t *storage = a->jpeg;
-        *a = (assembly_t){.jpeg = storage, .active = true, .session = p->session,
+        assembly_counts_t counts = a->counts;
+        if (a->active && !a->complete) counts.partial_abandoned++;
+        *a = (assembly_t){.jpeg = storage, .counts = counts, .active = true, .session = p->session,
                           .previous_session = previous_session,
                           .frame_id = p->frame_id, .length = p->jpeg_len, .crc32 = p->crc32};
     }
@@ -61,8 +63,10 @@ fragment_result_t assemble_fragment(assembly_t *a, const video_packet_t *p)
         unsigned offset = missing * CHUNK, len = a->length - offset;
         memcpy(a->jpeg + offset, a->parity, len > CHUNK ? CHUNK : len);
         a->received++;
+        a->counts.xor_repaired++;
     }
     a->complete = a->received == count;
+    if (a->complete) a->counts.assembled++;
     return a->complete ? FRAME_READY : FRAGMENT_STORED;
 }
 

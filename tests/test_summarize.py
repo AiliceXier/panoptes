@@ -64,6 +64,18 @@ class SummaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "line 1: missing or invalid displayed"):
             run_summary("t0 lcd I (72000) screen: WINDOW ms=60000 max_gap_ms=250")
 
+    def test_receive_stages_use_only_windows_with_complete_diagnostics(self):
+        line = "t lcd I (72000) screen: WINDOW ms=60000 displayed=12 max_gap_ms=1000"
+        new = line + " assembled=13 xor_repaired=4 partial_abandoned=2 queue_dropped=1"
+        _, report = run_summary(line, new, new)
+        self.assertIn("windows_with_counts=2/3 assembled=26 xor_repaired=8 partial_abandoned=4 queue_dropped=2", report)
+        _, legacy = run_summary(line)
+        self.assertIn("windows_with_counts=0/1 assembled=n/a", legacy)
+        with self.assertRaisesRegex(ValueError, "missing or invalid partial_abandoned"):
+            run_summary(line + " assembled=3 xor_repaired=1")
+        with self.assertRaisesRegex(ValueError, "more XOR repairs"):
+            run_summary(new.replace("xor_repaired=4", "xor_repaired=14"))
+
 
 if __name__ == "__main__":
     unittest.main()

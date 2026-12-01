@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../main/wire.h"
+#include "../main/fhss.h"
 
 static uint8_t source[MAX_JPEG], output[MAX_JPEG + 1];
 static video_packet_t packets[MAX_PARTS + 1];
@@ -37,6 +38,8 @@ static void check_size(unsigned size)
             completed += assemble(&frame, &packets[i]);
         }
         assert(completed == 1 && memcmp(source, output, size) == 0 && output[size] == 0xa5);
+        assert(frame.counts.assembled == 1 && frame.counts.partial_abandoned == 0);
+        assert(frame.counts.xor_repaired == (lost < n));
     }
 }
 
@@ -88,6 +91,47 @@ static void check_delayed_previous_session(void)
     assert(frame.session == 456 && frame.frame_id == 0);
 }
 
+// Exercise the same hop policy as receiver_run, advancing a virtual clock.
+static void check_single_blocked_channel(unsigned blocked_mhz, unsigned period_us)
+{
+    fhss_rx_t rx = {0};
+    unsigned mhz = fhss_mhz(0);
+    int first = -1;
+    unsigned steady = 0, restored = 0;
+    int64_t last_progress = 0, start = 0;
+    for (unsigned id = 0; id < 288; id++) {
+        unsigned tx_mhz = fhss_mhz(id);
+        unsigned duration = period_us + 1000 * (id % 3);
+        for (unsigned t = 0; t < duration; t += 1000) {
+            int64_t now = start + t;
+            if (t == 2000 && mhz == tx_mhz && (mhz != blocked_mhz || id >= 256)) {
+                video_packet_t p = {.frame_id = id, .session = 1, .jpeg_len = 4};
+                mhz = fhss_on_fragment(&rx, &p, true, now);
+                last_progress = now;
+                if (first < 0) first = (int)id;
+                if (id >= 128 && id < 256) steady++;
+                if (id >= 256) restored++;
+            } else {
+                mhz = fhss_on_silence(&rx, mhz, now, now - last_progress);
+            }
+        }
+        start += duration;
+    }
+    assert(first >= 0 && first * (int)(period_us + 2000) < 5000000);
+    assert(steady == 120); // all eight sweeps delivered every usable frequency
+    assert(restored == 32 && rx.suspect_mhz == 0);
+}
+
+static void check_lost_tail(void)
+{
+    fhss_rx_t rx = {0};
+    video_packet_t p = {.frame_id = UINT32_MAX, .session = 0, .jpeg_len = 2 * CHUNK};
+    unsigned here = fhss_on_fragment(&rx, &p, false, 5000);
+    assert(here == fhss_mhz(UINT32_MAX));
+    assert(fhss_on_silence(&rx, here, 14000, 9000) == here);
+    assert(fhss_on_silence(&rx, here, 14001, 9001) == fhss_mhz(0));
+}
+
 int main(void)
 {
     for (unsigned i = 0; i < sizeof(source); i++) source[i] = (uint8_t)(17*i + i/251);
@@ -95,6 +139,11 @@ int main(void)
     for (unsigned i = 0; i < sizeof(lengths)/sizeof(*lengths); i++) check_size(lengths[i]);
     check_fragment_progress();
     check_delayed_previous_session();
+    check_lost_tail();
+    for (unsigned i = 0; i < FHSS_CHANNEL_COUNT; i++) {
+        check_single_blocked_channel(fhss_mhz(i), 66000);
+        check_single_blocked_channel(fhss_mhz(i), 98000);
+    }
     assembly_t frame = {.jpeg = output};
     unsigned n = split(900, UINT32_MAX);
     for (unsigned i = 2; i <= n; i++) assert(!assemble(&frame, &packets[i]));
@@ -102,11 +151,14 @@ int main(void)
     n = split(440, 0);
     for (unsigned i = 0; i < n; i++) assemble(&frame, &packets[i]);
     assert(frame.complete && memcmp(output, source, 440) == 0);
+    assert(frame.counts.partial_abandoned == 1 && frame.counts.assembled == 1);
+    assert(frame.counts.xor_repaired == 0);
     packets[0].frame_id = UINT32_MAX;
     assert(!assemble(&frame,&packets[0]) && frame.frame_id == 0);
     packets[0].session++;
     assert(!assemble(&frame,&packets[0]) && frame.frame_id == UINT32_MAX);
+    assert(frame.counts.partial_abandoned == 1 && frame.counts.assembled == 1);
     packets[0].jpeg_len = UINT16_MAX;
     assert(!valid_packet(&packets[0]));
-    puts("PASS: fragment lengths, duplicates, reordering, parity, two losses, restart, stale tails and wrap");
+    puts("PASS: assembly, restart, wrap, lost tail and blocked-channel FHSS recovery");
 }

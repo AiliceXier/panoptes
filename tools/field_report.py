@@ -1,4 +1,4 @@
-"""Evaluate measured B-task field evidence. Start with tools/field_record.example.json."""
+"""Evaluate B-task field evidence from a basic or physical recovery field record."""
 import argparse
 import json
 import math
@@ -7,6 +7,7 @@ import sys
 
 
 WINDOW_MS = 60000
+ANSWER = {True: "是", False: "否", None: "待记录"}
 
 
 def integer(value, name):
@@ -87,25 +88,15 @@ def optical(samples):
     return within(500), within(250), detail
 
 
-def field_report(record):
-    record = object_value(record, "记录")
-    checks = []
-    source = record.get("recording")
-    if source is not None and not isinstance(source, str):
-        raise ValueError("recording 须为录像文件名或 null")
+def distance_value(record):
     distance = record.get("distance_m")
     if distance is not None and (type(distance) not in (int, float) or distance < 0
                                  or (type(distance) is float and not math.isfinite(distance))):
         raise ValueError("distance_m 须为非负有限距离或 null")
-    clear = flag(record.get("unobstructed"), "unobstructed")
-    live = flag(record.get("live_scene_confirmed"), "live_scene_confirmed")
-    setup = None if None in (distance, clear, live) else distance >= 10 and clear and live
-    detail = (f"实测 {distance} m，无遮挡={clear}，观察到实时画面={live}"
-              if setup is not None else "需填写距离、无遮挡及实时画面确认")
-    checks.append(("1.3 视距与实时画面", setup, detail))
+    return distance
 
-    duration = integer(record.get("recording_ms"), "recording_ms")
-    start = integer(record.get("window_start_ms"), "window_start_ms")
+
+def display_window_checks(record, start, duration):
     covered = duration is not None and start is not None and start + WINDOW_MS <= duration
     window_note = (f"录像选窗 [{start}, {start + WINDOW_MS}) ms"
                    if covered else "录像及起点须覆盖选定的连续 60000 ms")
@@ -119,17 +110,7 @@ def field_report(record):
         detail += f"，无效并集 {bad} ms，有效 {good} ms，连续显示率 {100 * good / WINDOW_MS:.3f}%"
     elif covered:
         detail += "，需确认完整审片并填写无效段（无异常填 []）"
-    checks.append(("1.4 人工观察连续显示率 ≥90%", continuity, detail))
-
-    resolution = record.get("resolution_px")
-    if resolution is None:
-        resolution = [None, None]
-    if not isinstance(resolution, list) or len(resolution) != 2:
-        raise ValueError("resolution_px 须为 [宽, 高] 或 null")
-    width, height = (integer(v, "分辨率") for v in resolution)
-    meets_resolution = None if None in (width, height) else width >= 320 and height >= 240
-    checks.append(("1.7 接收画面分辨率 ≥320×240", meets_resolution,
-                   "待测" if meets_resolution is None else f"{width}×{height} 像素"))
+    visual = continuity, detail
 
     count = record.get("lcd_count")
     count = {} if count is None else object_value(count, "lcd_count")
@@ -152,7 +133,39 @@ def field_report(record):
                 fps_pass = frames >= 600
             else:
                 detail += "，无法用于所选 60 秒窗口"
-    checks.append(("1.7 同窗实际显示帧率 ≥10 fps", fps_pass, detail))
+    return visual, (fps_pass, detail)
+
+
+def field_report(record):
+    record = object_value(record, "记录")
+    checks = []
+    source = record.get("recording")
+    if source is not None and not isinstance(source, str):
+        raise ValueError("recording 须为录像文件名或 null")
+    distance = distance_value(record)
+    clear = flag(record.get("unobstructed"), "unobstructed")
+    live = flag(record.get("live_scene_confirmed"), "live_scene_confirmed")
+    setup = all_checked([None if distance is None else distance >= 10, clear, live])
+    detail = (f"距离 {distance if distance is not None else '待测'} m，无遮挡={ANSWER[clear]}，"
+              f"观察到实时画面={ANSWER[live]}")
+    checks.append(("1.3 视距与实时画面", setup, detail))
+
+    duration = integer(record.get("recording_ms"), "recording_ms")
+    start = integer(record.get("window_start_ms"), "window_start_ms")
+    visual, fps = display_window_checks(record, start, duration)
+    checks.append(("1.4 人工观察连续显示率 ≥90%", *visual))
+
+    resolution = record.get("resolution_px")
+    if resolution is None:
+        resolution = [None, None]
+    if not isinstance(resolution, list) or len(resolution) != 2:
+        raise ValueError("resolution_px 须为 [宽, 高] 或 null")
+    width, height = (integer(v, "分辨率") for v in resolution)
+    meets_resolution = None if None in (width, height) else width >= 320 and height >= 240
+    checks.append(("1.7 接收画面分辨率 ≥320×240", meets_resolution,
+                   "待测" if meets_resolution is None else f"{width}×{height} 像素"))
+
+    checks.append(("1.7 同窗实际显示帧率 ≥10 fps", *fps))
 
     basic, advanced, readings = optical(record.get("optical_samples"))
     checks.append(("1.6 光学延迟样本 ≤500 ms", basic, readings))
@@ -167,16 +180,115 @@ def field_report(record):
     return "\n".join(lines) + "\n", 0 if passed else 1
 
 
+def all_checked(results):
+    if False in results:
+        return False
+    return None if None in results else True
+
+
+def recovery_round(trial, number, common, prior_spans):
+    trial = object_value(trial, f"第 {number} 轮")
+    source = trial.get("recording")
+    if source is not None and not isinstance(source, str):
+        raise ValueError("recording 须为同一录像时轴的标识或 null")
+    source = source.strip() if source else None
+    duration = integer(trial.get("recording_ms"), "recording_ms")
+    distance = distance_value(trial)
+    clear = flag(trial.get("unobstructed"), "unobstructed")
+    live = flag(trial.get("live_scene_confirmed"), "live_scene_confirmed")
+    enclosed = flag(trial.get("powered_camera_and_antenna_enclosed"), "powered_camera_and_antenna_enclosed")
+    automatic = flag(trial.get("automatic_recovery"), "automatic_recovery")
+    lost, opened, first, still_lost = (integer(trial.get(name), name) for name in (
+        "loss_confirmed_ms", "box_open_ms", "first_fresh_frame_ms", "no_fresh_through_ms"))
+    if first is not None and still_lost is not None:
+        raise ValueError("已复显和持续未复显两种记录只能填写一种")
+    last_observed = first if first is not None else still_lost
+    events = [t for t in (lost, opened, last_observed) if t is not None]
+    if events != sorted(events) or (duration is not None and any(t > duration for t in events)):
+        raise ValueError("事件次序应为确认断链、开盖、复显或观察结束，且均落在录像内")
+
+    setup = all_checked([None if distance is None else distance == 10, clear, live, enclosed])
+    hold = None if lost is None or opened is None else opened - lost
+    restored = None
+    delay_note = "缺少开盖或首次新画面的时刻"
+    if opened is not None and first is not None:
+        delay = first - opened
+        restored = delay <= 5000
+        delay_note = f"开盖 {opened} ms，首次新画面 {first} ms，用时 {delay} ms"
+    elif opened is not None and still_lost is not None:
+        elapsed = still_lost - opened
+        restored = False if elapsed >= 5000 else None
+        delay_note = f"开盖后连续观察 {elapsed} ms，仍未见新画面"
+
+    visual, fps = display_window_checks(trial, first, duration)
+    distinct = None
+    evidence = source or "缺录像标识"
+    if source and lost is not None and first is not None and duration is not None:
+        end = first + WINDOW_MS
+        if end <= duration:
+            spans = prior_spans.setdefault(source, [])
+            overlap = any(lost < previous_end and end > previous_start for previous_start, previous_end in spans)
+            spans.append((lost, end))
+            distinct = None if overlap else True
+            evidence += "，与其他轮次重叠" if overlap else f"，本轮区间 [{lost}, {end}) ms"
+    checks = [
+        ("10 m 视距、正常实时传输、带电摄像头及天线整体入盒", setup,
+         f"距离 {distance if distance is not None else '待测'} m，无遮挡={ANSWER[clear]}，"
+         f"实时={ANSWER[live]}，带电整机入盒={ANSWER[enclosed]}"),
+        ("真断链持续 ≥10000 ms", None if hold is None else hold >= 10000,
+         "缺持续断链起点或开盖时刻" if hold is None else f"确认断链 {lost} ms，开盖 {opened} ms，保持 {hold} ms"),
+        ("开盖后 ≤5000 ms 复显", restored, delay_note),
+        ("无人工重启或重新配对", automatic, ""),
+        ("首幅新画面起 60 s 连续显示率 ≥90%", *visual),
+        ("同窗实际显示帧率 ≥10 fps", *fps),
+        ("本轮独立录像证据", distinct, evidence),
+    ]
+    result = all_checked([common] + [met for _, met, _ in checks])
+    lines = [f"[{status(result)}] 第 {number} 轮"]
+    lines += [f"  [{status(met)}] {name}　{detail}".rstrip() for name, met, detail in checks]
+    return result, lines
+
+
+def recovery_report(record):
+    record = object_value(record, "遮挡恢复记录")
+    box = flag(record.get("official_verified_box"), "official_verified_box")
+    camera = flag(record.get("camera_battery"), "camera_battery")
+    screen = flag(record.get("screen_battery"), "screen_battery")
+    # Power source is recorded as context. Clause 2.5 requires continued camera power.
+    lines = ["B 题现场记录（2.5 实体屏蔽盒，人工录像标注）",
+             f"[{status(box)}] 三轮均使用主办方统一提供、经验证能切断本系统链路的带盖金属屏蔽盒",
+             f"三轮供电方式记录　摄像头用电池={ANSWER[camera]}，"
+             f"接收屏用电池={ANSWER[screen]}"]
+    rounds = record.get("rounds")
+    rounds = [] if rounds is None else rounds
+    if not isinstance(rounds, list) or len(rounds) > 3:
+        raise ValueError("rounds 须为本组三轮的记录数组")
+    spans, results = {}, []
+    for i in range(3):
+        trial = rounds[i] if i < len(rounds) and rounds[i] is not None else {}
+        try:
+            met, details = recovery_round(trial, i + 1, box, spans)
+        except ValueError as exc:
+            raise ValueError(f"第 {i + 1} 轮：{exc}") from exc
+        results.append(met)
+        lines.extend(details)
+    total = all_checked(results)
+    lines.append(f"[{status(total)}] 2.5 三轮实体遮挡恢复")
+    return "\n".join(lines) + "\n", 0 if total is True else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path, help="Filled field record JSON")
+    parser.add_argument("--recovery", action="store_true", help="Evaluate three physical shield-box trials (2.5)")
     parser.add_argument("--out", type=Path, help="Also write the UTF-8 report to this path")
     args = parser.parse_args()
     try:
         if args.out and args.out.resolve() == args.record.resolve():
             raise ValueError("报告输出路径与输入记录相同")
         with args.record.open(encoding="utf-8-sig") as input_file:
-            report, result = field_report(json.load(input_file))
+            evaluate = recovery_report if args.recovery else field_report
+            report, result = evaluate(json.load(input_file))
         if args.out:
             args.out.write_text(report, encoding="utf-8")
     except (OSError, ValueError) as exc:

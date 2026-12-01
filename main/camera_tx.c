@@ -1,5 +1,6 @@
 #include "video.h"
 #include "board_pins.h"
+#include "camera_quality.h"
 #include "camera_scene.h"
 #include "esp_camera.h"
 #include "esp_random.h"
@@ -21,6 +22,8 @@ static const camera_config_t camera = {
     .xclk_freq_hz = 20000000, .ledc_timer = LEDC_TIMER_0, .ledc_channel = LEDC_CHANNEL_0,
     .pixel_format = PIXFORMAT_JPEG, .frame_size = FRAMESIZE_QVGA, .jpeg_quality = 26,
     .fb_count = 2, .fb_location = CAMERA_FB_IN_PSRAM, .grab_mode = CAMERA_GRAB_LATEST,
+    // Keep room to observe and adapt to JPEGs above the wireless frame limit.
+    .jpeg_buffer_size = 2 * MAX_JPEG,
 };
 
 static bool send_frame(camera_fb_t *fb, uint32_t session, uint32_t id, uint16_t mv)
@@ -57,6 +60,7 @@ void camera_run(void)
     uint32_t session = esp_random(), id = 0;
     int64_t pause_until = 0;
     int quality = camera.jpeg_quality;
+    camera_quality_window_t quality_window = {0};
     uint16_t mv = battery_read_mv();
     int64_t report = esp_timer_get_time(), last_sent_id = -1;
     unsigned sent = 0, dropped = 0, last_length = 0;
@@ -86,17 +90,7 @@ void camera_run(void)
         size_t len = fb ? fb->len : 0;
         bool jpeg = fb && fb->format == PIXFORMAT_JPEG && fb->width == VIDEO_W && fb->height == VIDEO_H &&
                     len >= 4 && fb->buf[0] == 0xff && fb->buf[1] == 0xd8;
-        if (scene_start >= 0) {
-            int64_t duration = esp_timer_get_time() - scene_start;
-            camera_scene_add(&scene, jpeg ? (uint32_t)len : 0);
-            if (duration >= SCENE_DURATION_US) {
-                ESP_LOGI("camera", "SCENE ms=%lld samples=%" PRIu32 " invalid=%" PRIu32 " oversized=%" PRIu32
-                         " jpeg_bytes=%" PRIu64 " p95_bytes=%" PRId64 " max_bytes=%" PRIu32,
-                         (long long)(duration/1000), scene.samples, scene.invalid, scene.oversized,
-                         scene.jpeg_bytes, camera_scene_p95(&scene), scene.max_bytes);
-                scene_start = -1;
-            }
-        }
+        int64_t scene_duration = scene_start >= 0 ? esp_timer_get_time() - scene_start : -1;
         bool transmitted = false;
         if (jpeg && len <= MAX_JPEG) {
             if (!pause_until) {
@@ -116,12 +110,19 @@ void camera_run(void)
         if (fb) esp_camera_fb_return(fb);
         int64_t now = esp_timer_get_time();
         int elapsed = (int)(now - start);
-        // Only a complete transmission measures normal work. Oversized JPEGs still need compression.
-        if (sensor && ((transmitted && sent % 8 == 0) || (jpeg && len > MAX_JPEG))) {
-            int next = quality;
-            if ((len > 9000 || elapsed > 90000) && quality < 42) next += 2;
-            else if (len && len < 5200 && elapsed < 65000 && quality > 20) next -= 2;
+        if (sensor) {
+            int next = camera_quality_next(&quality_window, quality, jpeg ? len : 0, transmitted, elapsed);
             if (next != quality && sensor->set_quality(sensor, next) == 0) quality = next;
+        }
+        if (scene_duration >= 0) {
+            camera_scene_add(&scene, jpeg ? (uint32_t)len : 0);
+            if (scene_duration >= SCENE_DURATION_US) {
+                ESP_LOGI("camera", "SCENE ms=%lld samples=%" PRIu32 " invalid=%" PRIu32 " oversized=%" PRIu32
+                         " jpeg_bytes=%" PRIu64 " p95_bytes=%" PRId64 " max_bytes=%" PRIu32,
+                         (long long)(scene_duration/1000), scene.samples, scene.invalid, scene.oversized,
+                         scene.jpeg_bytes, camera_scene_p95(&scene), scene.max_bytes);
+                scene_start = -1;
+            }
         }
         if (now - report >= 1000000) {
             mv = battery_read_mv();

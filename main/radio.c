@@ -1,4 +1,5 @@
 #include "video.h"
+#include "fhss.h"
 #include "a3_radio_hal.h"
 #include "sx128x.h"
 #include "esp_log.h"
@@ -11,7 +12,7 @@ static spi_device_handle_t dev;
 unsigned radio_channel(uint32_t id)
 {
 #ifdef CONFIG_A3_FHSS
-    return 2405 + 5 * ((id * 7u) % 16u);
+    return fhss_mhz(id);
 #else
     (void)id;
     return CONFIG_A3_FIXED_MHZ;
