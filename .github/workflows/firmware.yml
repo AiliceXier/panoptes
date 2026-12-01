@@ -1,0 +1,80 @@
+name: ESP32-S3 firmware
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check host regressions
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror main/wire.c tests/wire_test.c -o /tmp/a3-wire && /tmp/a3-wire
+          cc -std=c11 -Wall -Wextra -Werror tests/display_window_test.c -o /tmp/a3-window && /tmp/a3-window
+          cc -std=c11 -Wall -Wextra -Werror tests/camera_scene_test.c -o /tmp/a3-scene && /tmp/a3-scene
+          python3 -m unittest discover -s tests -p 'test_*.py'
+
+  build:
+    name: ESP-IDF 5.5.5 / ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [FHSS, FIX-2475]
+    env:
+      RADIO_MODE: ${{ matrix.mode }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Build both-board firmware
+        shell: bash
+        run: |
+          config=sdkconfig.defaults
+          if [[ "$RADIO_MODE" == FIX-2475 ]]; then
+            printf '%s\n' 'CONFIG_A3_FHSS=n' 'CONFIG_A3_FIXED_MHZ=2475' > sdkconfig.ci-fixed
+            config="$config;sdkconfig.ci-fixed"
+          fi
+          docker run --rm -v "$PWD:/project" -w /project \
+            -e IDF_GIT_SAFE_DIR=/project -e IDF_TARGET=esp32s3 -e SDKCONFIG_DEFAULTS="$config" \
+            espressif/idf:v5.5.5 idf.py build
+
+      - name: Check radio configuration and collect flash files
+        shell: bash
+        run: |
+          if [[ "$RADIO_MODE" == FHSS ]]; then
+            jq -e '.A3_FHSS == true' build/config/sdkconfig.json
+          else
+            jq -e '.A3_FHSS == false and .A3_FIXED_MHZ == 2475' build/config/sdkconfig.json
+          fi
+          mkdir -p package/firmware package/tools
+          (
+            cd build
+            cp flash_args ../package/firmware/
+            jq -er '.flash_files[]' flasher_args.json | while IFS= read -r image; do
+              mkdir -p "../package/firmware/$(dirname "$image")"
+              cp "$image" "../package/firmware/$image"
+            done
+          )
+          cp tools/flash_pair.py package/tools/
+          cp '烧录两块板.cmd' package/
+          printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE" > package/BUILD.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panoptes-${{ matrix.mode }}-${{ env.SOURCE_SHA }}
+          path: package/
+          if-no-files-found: error
