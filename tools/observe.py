@@ -52,15 +52,15 @@ def counter_delta(current, previous):
 
 
 class SceneCapture:
-    def __init__(self, commands, camera_port):
+    def __init__(self, commands, camera_port, clock=time.monotonic):
         self.commands = commands
         self.camera_port = camera_port
+        self.clock = clock
         self.phase = "wait_tx"
         self.good = False
-        self.ack_deadline = None
 
     def ack_timed_out(self, now):
-        return self.phase == "request" and now >= self.ack_deadline
+        return self.phase == "request" and now - self.requested_at >= 5
 
     def incomplete(self):
         reason = {"wait_tx": "no camera TX report; check camera port",
@@ -76,10 +76,13 @@ class SceneCapture:
         if name != self.camera_port:
             return None
         if self.phase == "wait_tx" and "camera: TX frame=" in line:
+            self.requested_at = self.clock()
             self.commands.put(b"s")
             self.phase = "request"
-            self.ack_deadline = now + 5
             return "REQUEST 60 s camera scene"
+        if self.phase == "request" and now < self.requested_at:
+            # This line was already in the log queue when s was requested.
+            return None
         if self.phase == "request" and "camera: SCENE start" in line:
             self.phase = "collect"
         elif self.phase in ("request", "collect") and "camera: SCENE busy" in line:

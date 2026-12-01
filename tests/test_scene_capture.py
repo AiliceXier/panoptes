@@ -13,13 +13,14 @@ RESULT = ("I (61130) camera: SCENE ms=60030 samples=802 invalid=1 oversized=3 "
 class SceneCaptureTests(unittest.TestCase):
     def setUp(self):
         self.commands = queue.Queue()
-        self.capture = SceneCapture(self.commands, "cam")
+        self.capture = SceneCapture(self.commands, "cam", clock=lambda: 1)
 
     def test_requests_once_and_finishes_after_ack(self):
         self.capture.update("screen", TX, 0)
         self.capture.update("cam", RESULT, 0)
         self.assertTrue(self.commands.empty())
-        self.capture.update("cam", TX, 1)
+        self.capture.update("cam", TX, 0.2)
+        self.capture.update("cam", START, 0.5)
         self.capture.update("cam", TX, 2)
         self.assertEqual(self.commands.get_nowait(), b"s")
         self.assertTrue(self.commands.empty())
@@ -37,7 +38,7 @@ class SceneCaptureTests(unittest.TestCase):
         for response, received, reason in (("camera: SCENE busy", 2, "already measuring"),
                                            (START, 7, "no SCENE start acknowledgement")):
             with self.subTest(reason=reason):
-                capture = SceneCapture(self.commands, "cam")
+                capture = SceneCapture(self.commands, "cam", clock=lambda: 1)
                 capture.update("cam", TX, 1)
                 self.assertIn(reason, capture.update("cam", response, received))
                 self.assertFalse(capture.good)
@@ -57,7 +58,7 @@ class SceneCaptureTests(unittest.TestCase):
 
     def test_short_or_partial_result_does_not_complete_successfully(self):
         for result in (RESULT.replace("60030", "59999"), RESULT.rsplit(" ", 1)[0]):
-            capture = SceneCapture(self.commands, "cam")
+            capture = SceneCapture(self.commands, "cam", clock=lambda: 1)
             capture.update("cam", TX, 1)
             capture.update("cam", START, 2)
             self.assertIn("INCOMPLETE", capture.update("cam", result, 62))
