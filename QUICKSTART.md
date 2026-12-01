@@ -9,10 +9,11 @@
 | 项目 | main 的行为 | 本分支的变化 |
 | --- | --- | --- |
 | 跳频与复显 | 已有 16 频点跳频和单片丢失恢复。旧帧尾仍可能触发提前换频。 | 只有推进当前组帧的分片才驱动换频。摄像头重启后忽略上一会话。会合起点 2405 MHz 长期收不到包时轮换到其他频点。 |
-| 复杂场景 | QVGA 使用驱动默认的约 15 KiB JPEG 缓冲；每八张只取最后一张作画质判断。 | 每个采集缓冲申请 64 KiB，32 KiB 以内仍按原协议发。用八张成功发出的平均大小和耗时调画质，超限帧直接触发加强压缩。 |
+| 复杂场景 | QVGA 使用驱动默认的约 15 KiB JPEG 缓冲；每八张只取最后一张作画质判断。 | 每个采集缓冲申请 64 KiB，32 KiB 以内按原协议发。连续八张成功发出的平均帧长偏大或发送工作偏慢时加强压缩，单张超限立即调整。仅取帧变慢时保留画质。 |
 | 摄像头日志 | `TX frame` 打印递增后的序号。暂停发射时，较短的工作耗时也可能触发画质调整。 | `TX frame` 和 `jpeg` 对应最近完整发出的图像，`next` 单列下一帧号。每个上报区间统计发送帧数和 JPEG 字节，暂停期间不再用空闲耗时判断链路余量。 |
 | 屏幕与电量 | 已有约 350 ms 的 `WAIT` 提示。断流后串口仍可能显示旧的远端电压和 RSSI。INA219 开机缺席时无法恢复读数。 | 首次进入 `WAIT` 清屏，持续等待只刷新顶部 24 行。串口显示 `RSSI=--`、摄像头电压 0。电量计总线和设备句柄建立后，模块掉线会在后续采样时重新探测。 |
 | 显示统计 | 首帧显示后才开始约 60 秒的 `WINDOW`，长断流可跨窗重复计入最大间隔。 | 从开机画出 `WAIT` 起计时，整窗无图也报 0 帧。`jpeg_bytes` 只累计真正刷上 LCD 的帧，`max_gap_ms` 只计断流落在该窗内的时长。同窗区分完整组帧、XOR 补齐、放弃残帧、显示队列丢弃。 |
+| 接收与刷屏 | 每个有效分片都读一次 RSSI；分条刷屏时逐条拷贝、传送、等待。 | 每帧接纳首个分片时采一次 RSSI。收端启动日志可见 `LCD DMA: full frame / two strips / one strip` 三种路径之一。双条模式在传送上一条时准备下一条，内存紧时自动使用单条。 |
 | 场景与恢复测试 | 已有串口采集和三轮 10 秒暂停测试。只能从发送日志零星看到单张 JPEG 大小。 | 新增 `--scene`、`summarize.py` 和离线 `--replay`。恢复测试逐轮核对暂停确认、`WAIT`、复显及随后 60 秒状态。观察期缺少连续采样会报告 `INCOMPLETE`。 |
 | 烧录交付 | 仓库自带脚本写入 11 月 28 日基线镜像，双板脚本固定使用 COM18 和 COM17。 | 云端分别构建跳频和固定 2475 MHz 包。带本速查的 ZIP 随附烧录、采集和汇总脚本，均可指定两板端口。 |
 | 脱机现场验收 | 实显累计帧数只能从屏端串口读，台架恢复测试可能漏掉屏端重启。 | 屏上新增累计刷帧数 N，WAIT 时保持，可从录像两端抄数。台架拒绝跨重启或过期的暂停确认。固件包内可用现场记录工具复核视频标注、同窗帧率和光学延迟。 |
@@ -25,10 +26,12 @@
 
 | 想测什么 | 命令 | 看什么结果 |
 | --- | --- | --- |
-| 实际显示帧率 | `python tools/observe.py --seconds 70 --out bench-run.log`<br>`python tools/summarize.py bench-run.log` | 采集未收到指定端的 TX 或 LCD 状态会报 `INCOMPLETE`。找到 `RX total windows` 至少为 1，再读 `displayed`、`mean_fps` 和 `max_gap_ms`。 |
+| 实际显示帧率与卡顿定位 | `python tools/observe.py --seconds 70 --out bench-run.log`<br>`python tools/summarize.py bench-run.log` | 确认 `RX total windows` ≥1，再读 `mean_fps`、`max_gap_ms`。`TX timing` 给出取帧等待和每次尝试发送的均值，`RX timing` 给出每张实显帧的组帧、排队、校验解码、刷屏均值（ms）。缺少对应采样显示 `n/a`。 |
 | 场景 JPEG 大小 | `python tools/observe.py --scene --out scene-static.log`<br>`python tools/summarize.py scene-static.log` | 静态、有人走动、复杂纹理各录一份。看 `samples`、`p95_bytes` 和 `oversized`。P95 统计采集帧，含超限或发送失败的帧。有效样本为 0 或超过 1024 时显示 `n/a`。 |
 | 三轮断流恢复 | `python tools/observe.py --recovery --out recovery-run.log`<br>`python tools/observe.py --replay recovery-run.log` | 每轮停发至少 10 秒。复显 ≤5 秒，其后至少 60 秒保持 LIVE、平均 ≥10 fps、无新增校验或解码错误，三轮通过才报 `BENCH PASS`。复显时间按串口日志估算。回放时沿用采集端口名。 |
 | 10 m 独立供电下的实显与延迟 | 将 `tools/field_record.example.json` 另存为 `run-01.json`，填写后运行 `python tools/field_report.py run-01.json --out run-01.txt` | 在预定的 60 s 录像窗两端抄 N，标出黑屏、冻结、花屏区间，再填写同屏秒表读数。报告分别给出实显 fps、有效画面比例和各样本延迟。缺测显示 `INCOMPLETE`。 |
 | 实体屏蔽盒三轮恢复 | 填写 `tools/field_recovery.example.json` 的副本，运行 `python tools/field_report.py --recovery box.json --out box.txt` | 每轮填实际断链、开盖、首幅新图及随后 60 秒标注和 N。三轮逐一判读。台架记录继续使用 `observe.py --recovery`。 |
 
 **验证进度。** 两种模式均已通过 ESP-IDF 5.5.5 云端编译及主机回归。仓库 11 月 28 日的双板桌面日志属于 `main` 基线。新版在 10 m 下的实显帧率、60 秒内有效画面时长、屏蔽盒三轮恢复与光学延迟仍需现场测量。
+
+**两处容易误读的结果。** 台架采集看到双方启动横幅时会核对角色、模式和固件指纹。若显示 `FIRMWARE UNVERIFIED`，通常是打开串口时板子已经启动，或用了没有完整指纹的老固件。现场记录要填原片文件名。用一段长录像记录三轮开盒时，三轮使用同一文件名，分别填写互不重叠的时间段。

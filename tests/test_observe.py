@@ -12,6 +12,11 @@ from tools.observe import RecoveryTest, main
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ELF_SHA = "abcd" * 16
+
+
+def startup(role, mode="FHSS", digest=ELF_SHA):
+    return f"I (400) video: {role} board running a3_video mode={mode} elf_sha256={digest}"
 
 
 def lcd_stats(tick, frames, errors=0, live=1):
@@ -74,6 +79,25 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(tx[0], log)
         self.assertIn(lcd[0], log)
+        self.assertIn("FIRMWARE UNVERIFIED", log)
+
+    def test_capture_compares_only_real_startup_banners_including_color_logs(self):
+        camera = [f"\x1b[0;32m{startup('CAMERA')}\x1b[0m\n", "I (1000) camera: TX frame=1\n"]
+        lcd = [startup("DISPLAY", digest=ELF_SHA.upper()) + "\n", lcd_stats(1000, 2) + "\n",
+               "I (1001) screen: diagnostic: " + startup("CAMERA", "FIX-2475") + "\n"]
+        code, log = self.run_capture(camera, lcd)
+        self.assertEqual(code, 0)
+        self.assertIn("FIRMWARE MATCH mode=FHSS elf_sha256=" + ELF_SHA, log)
+
+    def test_capture_rejects_role_mode_and_full_digest_mismatches(self):
+        for screen, reason in ((startup("CAMERA"), "firmware role mismatch"),
+                               (startup("DISPLAY", "FIX-2475"), "firmware mode mismatch"),
+                               (startup("DISPLAY", digest=ELF_SHA[:-1] + "e"), "firmware ELF mismatch")):
+            with self.subTest(reason=reason):
+                code, log = self.run_capture([startup("CAMERA") + "\n", "I (1001) camera: TX frame=12\n"],
+                                             [screen + "\n", lcd_stats(1000, 2) + "\n"])
+                self.assertEqual(code, 1)
+                self.assertIn("BENCH FAIL " + reason, log)
 
     def test_valid_waiting_boards_do_not_require_displayed_frames(self):
         code, log = self.run_capture(["I (1000) camera: TX frame=-1 jpeg=0 bytes sent=0\n"],
@@ -155,6 +179,30 @@ class RecoveryTests(unittest.TestCase):
                 result = test.update(port, f"I (400) video: {role} board running a3_video", 1)
                 self.assertIn(f"{role} restarted", result)
                 self.assertFalse(test.good)
+
+    def test_diagnostic_quoting_boot_banner_does_not_signal_restart(self):
+        self.assertIsNone(self.test.update("cam", "I (999) camera: diagnostic: " + startup("CAMERA"), 0.1))
+        self.assertEqual(self.test.phase, "request")
+        self.assertTrue(self.test.good)
+
+    def test_replay_checks_real_fingerprints_without_requiring_them_in_old_logs(self):
+        original = (ROOT / "evidence" / "fhss-recovery.log").read_text(encoding="utf-8")
+        for cam, screen, code, marker in [
+            (startup("CAMERA"), startup("DISPLAY"), 0, "FIRMWARE MATCH"),
+            (startup("CAMERA"), startup("DISPLAY", digest="ffff"), 0, "FIRMWARE UNVERIFIED"),
+            (startup("CAMERA", "FIX-2475"), startup("DISPLAY"), 1, "firmware mode mismatch"),
+            (startup("CAMERA"), startup("DISPLAY", digest=ELF_SHA[:-1] + "e"), 1, "firmware ELF mismatch"),
+            ("I (400) video: DISPLAY board running a3_video", startup("DISPLAY"), 1, "firmware role mismatch"),
+        ]:
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as folder:
+                log = Path(folder) / "recovery.log"
+                log.write_text(f"2026-11-28T21:37:45 COM17 {cam}\n"
+                               f"2026-11-28T21:37:46 COM18 {screen}\n" + original, encoding="utf-8")
+                result = subprocess.run([sys.executable, str(ROOT / "tools/observe.py"), "--replay", str(log)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(marker, result.stdout)
+                self.assertEqual("BENCH PASS" in result.stdout, code == 0)
 
     def test_lcd_uptime_wrap_during_rf_pause_is_valid(self):
         test = RecoveryTest(self.commands, "cam", "lcd", clock=lambda: 0)

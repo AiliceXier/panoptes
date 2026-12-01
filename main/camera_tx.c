@@ -65,6 +65,8 @@ void camera_run(void)
     int64_t report = esp_timer_get_time(), last_sent_id = -1;
     unsigned sent = 0, dropped = 0, last_length = 0;
     unsigned report_sent = 0, report_bytes = 0;
+    unsigned capture_calls = 0, tx_attempts = 0;
+    int64_t capture_wait_us = 0, tx_work_us = 0;
     static camera_scene_t scene;
     int64_t scene_start = -1;
     for (;;) {
@@ -86,18 +88,27 @@ void camera_run(void)
             pause_until = 0;
             ESP_LOGI("camera", "BENCH resume RF");
         }
+        int64_t capture_start = esp_timer_get_time();
         camera_fb_t *fb = esp_camera_fb_get();
+        int64_t capture_end = esp_timer_get_time();
+        capture_calls++;
+        capture_wait_us += capture_end - capture_start;
         size_t len = fb ? fb->len : 0;
         bool jpeg = fb && fb->format == PIXFORMAT_JPEG && fb->width == VIDEO_W && fb->height == VIDEO_H &&
                     len >= 4 && fb->buf[0] == 0xff && fb->buf[1] == 0xd8;
-        int64_t scene_duration = scene_start >= 0 ? esp_timer_get_time() - scene_start : -1;
+        int64_t scene_duration = scene_start >= 0 ? capture_end - scene_start : -1;
+        int64_t tx_us = 0;
         bool transmitted = false;
         if (jpeg && len <= MAX_JPEG) {
             if (!pause_until) {
+                int64_t tx_start = esp_timer_get_time();
 #ifdef CONFIG_A3_FHSS
                 radio_tune(radio_channel(id));
 #endif
                 transmitted = send_frame(fb, session, id, mv);
+                tx_us = esp_timer_get_time() - tx_start;
+                tx_attempts++;
+                tx_work_us += tx_us;
                 if (transmitted) {
                     last_sent_id = id;
                     last_length = (unsigned)len;
@@ -111,7 +122,8 @@ void camera_run(void)
         int64_t now = esp_timer_get_time();
         int elapsed = (int)(now - start);
         if (sensor) {
-            int next = camera_quality_next(&quality_window, quality, jpeg ? len : 0, transmitted, elapsed);
+            int next = camera_quality_next(&quality_window, quality, jpeg ? len : 0,
+                                           transmitted, tx_us, elapsed);
             if (next != quality && sensor->set_quality(sensor, next) == 0) quality = next;
         }
         if (scene_duration >= 0) {
@@ -127,12 +139,18 @@ void camera_run(void)
         if (now - report >= 1000000) {
             mv = battery_read_mv();
             ESP_LOGI("camera", "TX frame=%" PRId64 " jpeg=%u bytes sent=%u dropped=%u Q=%d work=%dms battery=%umV"
-                     " next=%" PRIu32 " interval_ms=%lld sent_delta=%u jpeg_bytes=%u",
+                     " next=%" PRIu32 " interval_ms=%lld sent_delta=%u jpeg_bytes=%u"
+                     " capture_calls=%u capture_wait_us=%" PRId64 " tx_attempts=%u tx_work_us=%" PRId64,
                      last_sent_id, last_length, sent, dropped, quality, elapsed/1000, (unsigned)mv,
-                     id, (long long)((now-report)/1000), sent-report_sent, report_bytes);
+                     id, (long long)((now-report)/1000), sent-report_sent, report_bytes,
+                     capture_calls, capture_wait_us, tx_attempts, tx_work_us);
             report = now;
             report_sent = sent;
             report_bytes = 0;
+            capture_calls = 0;
+            capture_wait_us = 0;
+            tx_attempts = 0;
+            tx_work_us = 0;
         }
         int wait_ms = (int)((66667 - (esp_timer_get_time() - start)) / 1000);
         vTaskDelay(pdMS_TO_TICKS(wait_ms > 1 ? wait_ms : 1));

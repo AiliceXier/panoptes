@@ -2,8 +2,10 @@
 import argparse
 import json
 import math
+import ntpath
 from pathlib import Path
 import sys
+import unicodedata
 
 
 WINDOW_MS = 60000
@@ -26,6 +28,22 @@ def object_value(value, name):
     if not isinstance(value, dict):
         raise ValueError(f"{name} 须为对象")
     return value
+
+
+def recording_source(record):
+    source = record.get("recording")
+    if source is not None and not isinstance(source, str):
+        raise ValueError("recording 须为录像文件名或唯一标识或 null")
+    source = source.strip() if source else ""
+    return source if ntpath.basename(source) not in ("", ".", "..") else None
+
+
+def recording_key(source):
+    # The field computer may differ from the one that recorded the clip.
+    key = ntpath.normpath(unicodedata.normalize("NFC", source))
+    # Drive-qualified and UNC paths identify Windows volumes. Keep the spelling
+    # of case in other identifiers, which can refer to case-sensitive files.
+    return ntpath.normcase(key) if ntpath.splitdrive(key)[0] else key
 
 
 def status(meets):
@@ -139,9 +157,8 @@ def display_window_checks(record, start, duration):
 def field_report(record):
     record = object_value(record, "记录")
     checks = []
-    source = record.get("recording")
-    if source is not None and not isinstance(source, str):
-        raise ValueError("recording 须为录像文件名或 null")
+    source = recording_source(record)
+    identified = True if source else None
     distance = distance_value(record)
     clear = flag(record.get("unobstructed"), "unobstructed")
     live = flag(record.get("live_scene_confirmed"), "live_scene_confirmed")
@@ -169,15 +186,14 @@ def field_report(record):
 
     basic, advanced, readings = optical(record.get("optical_samples"))
     checks.append(("1.6 光学延迟样本 ≤500 ms", basic, readings))
-    passed = all(result is True for _, result, _ in checks)
-    summary = "FAIL" if any(result is False for _, result, _ in checks) else status(True if passed else None)
+    overall = all_checked([identified] + [result for _, result, _ in checks])
     lines = ["B 题现场记录（1.3、1.4、1.6、1.7）"]
-    lines.append(f"录像标识：{source or '未填写'}（本报告根据人工录入的数据计算）")
+    lines.append(f"[{status(identified)}] 录像标识：{source or '未填写'}（本报告根据人工录入的数据计算）")
     lines += [f"[{status(result)}] {name}　{detail}" for name, result, detail in checks]
-    lines += [f"[{summary}] 本记录所列基本项",
-              f"[{status(advanced)}] 1.6 进阶延迟样本 ≤250 ms",
+    lines += [f"[{status(overall)}] 本记录所列基本项",
+              f"[{status(all_checked([identified, advanced]))}] 1.6 进阶延迟样本 ≤250 ms",
               "人工录像标注用于连续显示率，LCD 新增帧数用于平均帧率，慢动作同屏秒表用于光学延迟。"]
-    return "\n".join(lines) + "\n", 0 if passed else 1
+    return "\n".join(lines) + "\n", 0 if overall is True else 1
 
 
 def all_checked(results):
@@ -188,10 +204,7 @@ def all_checked(results):
 
 def recovery_round(trial, number, common, prior_spans):
     trial = object_value(trial, f"第 {number} 轮")
-    source = trial.get("recording")
-    if source is not None and not isinstance(source, str):
-        raise ValueError("recording 须为同一录像时轴的标识或 null")
-    source = source.strip() if source else None
+    source = recording_source(trial)
     duration = integer(trial.get("recording_ms"), "recording_ms")
     distance = distance_value(trial)
     clear = flag(trial.get("unobstructed"), "unobstructed")
@@ -226,7 +239,7 @@ def recovery_round(trial, number, common, prior_spans):
     if source and lost is not None and first is not None and duration is not None:
         end = first + WINDOW_MS
         if end <= duration:
-            spans = prior_spans.setdefault(source, [])
+            spans = prior_spans.setdefault(recording_key(source), [])
             overlap = any(lost < previous_end and end > previous_start for previous_start, previous_end in spans)
             spans.append((lost, end))
             distinct = None if overlap else True

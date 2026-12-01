@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def record():
     return {
+        "recording": "field-run.mov",
         "distance_m": 10, "unobstructed": True, "live_scene_confirmed": True,
         "resolution_px": [320, 240], "recording_ms": 75000, "window_start_ms": 10000,
         "visual_review_complete": True, "invalid_intervals": [],
@@ -23,6 +24,19 @@ def record():
 
 
 class FieldReportTests(unittest.TestCase):
+    def test_missing_recording_prevents_basic_verdict_even_with_complete_measurements(self):
+        for name in (None, "", "   ", ".", "capture/..", "capture/", "C:\\"):
+            with self.subTest(name=name):
+                report, code = field_report(dict(record(), recording=name))
+                self.assertEqual(code, 1)
+                self.assertIn("[INCOMPLETE] 录像标识", report)
+                self.assertIn("[INCOMPLETE] 本记录所列基本项", report)
+                self.assertIn("[INCOMPLETE] 1.6 进阶", report)
+                self.assertIn("新增 600 帧", report)
+        report, code = field_report(dict(record(), recording=None, distance_m=9))
+        self.assertEqual(code, 1)
+        self.assertIn("[FAIL] 本记录所列基本项", report)
+
     def test_thresholds_and_clipped_union_for_several_causes(self):
         data = record()
         data["invalid_intervals"] = [
@@ -131,6 +145,31 @@ def recovery_record():
 
 
 class RecoveryReportTests(unittest.TestCase):
+    def test_equivalent_paths_cannot_supply_multiple_overlapping_rounds(self):
+        for paths in (("box.mp4", "./box.mp4", r"take\..\box.mp4"),
+                      ("/Volumes/A/box.mov", "/Volumes//A/box.mov", "/Volumes/A/./box.mov"),
+                      (r"D:\Evidence\BOX.MOV", "d:/evidence/box.mov", r"d:\evidence\old\..\box.MOV"),
+                      (r"\\PC\Videos\clip.mov", "//pc/videos/clip.MOV", r"\\pc\videos\.\CLIP.mov"),
+                      ("临场/Café.mov", "临场/Cafe\u0301.mov", r"临场\旧\..\Café.mov")):
+            with self.subTest(paths=paths):
+                data = recovery_record()
+                data["rounds"] = [measured_round(path) for path in paths]
+                report, code = recovery_report(data)
+                self.assertEqual(code, 1)
+                self.assertIn("[INCOMPLETE] 第 2 轮", report)
+                self.assertIn("[INCOMPLETE] 第 3 轮", report)
+                self.assertIn(f"{paths[1]}，与其他轮次重叠", report)
+
+    def test_aliases_with_disjoint_times_and_separate_directories_remain_valid(self):
+        for paths, losses in ((("box.mov", "./box.mov", r"old\..\box.mov"), (3000, 78000, 153000)),
+                              (("one/a.mov", "two/a.mov", "three/a.mov"), (3000, 3000, 3000))):
+            with self.subTest(paths=paths):
+                data = recovery_record()
+                data["rounds"] = [measured_round(path, loss) for path, loss in zip(paths, losses)]
+                report, code = recovery_report(data)
+                self.assertEqual(code, 0, report)
+                self.assertIn("[PASS] 2.5 三轮实体遮挡恢复", report)
+
     def test_three_independent_rounds_at_inclusive_limits(self):
         data = recovery_record()
         for sample in data["rounds"]:

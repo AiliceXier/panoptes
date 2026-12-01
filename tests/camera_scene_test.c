@@ -8,27 +8,31 @@ static void test_quality_feedback(void)
     camera_quality_window_t window = {0};
     // Seven costly frames still dominate a window whose eighth frame is small.
     for (unsigned i = 0; i < 7; i++)
-        assert(camera_quality_next(&window, 26, 12000, true, 80000) == 26);
-    assert(camera_quality_next(&window, 26, 4000, false, 10) == 26);
+        assert(camera_quality_next(&window, 26, 12000, true, 80000, 80000) == 26);
+    assert(camera_quality_next(&window, 26, 4000, false, 10, 10) == 26);
     assert(window.frames == 7);
-    assert(camera_quality_next(&window, 26, 4000, true, 20000) == 28);
+    assert(camera_quality_next(&window, 26, 4000, true, 20000, 20000) == 28);
     assert(window.frames == 0);
 
     // Easy frames can improve quality; a single oversized capture resets that history.
     for (unsigned i = 0; i < 7; i++)
-        assert(camera_quality_next(&window, 28, 4000, true, 20000) == 28);
-    assert(camera_quality_next(&window, 28, 4000, true, 20000) == 26);
-    assert(camera_quality_next(&window, 26, 4000, true, 20000) == 26);
-    assert(camera_quality_next(&window, 26, MAX_JPEG + 1, false, 0) == 28);
+        assert(camera_quality_next(&window, 28, 4000, true, 20000, 20000) == 28);
+    assert(camera_quality_next(&window, 28, 4000, true, 20000, 20000) == 26);
+    assert(camera_quality_next(&window, 26, 4000, true, 20000, 20000) == 26);
+    assert(camera_quality_next(&window, 26, MAX_JPEG + 1, false, 0, 0) == 28);
     assert(window.frames == 0);
+
+    // The radio has spare capacity but a slow sensor leaves no frame-time margin.
+    for (unsigned i = 0; i < 8; i++)
+        assert(camera_quality_next(&window, 28, 4000, true, 25000, 105000) == 28);
 
     // A slow link can require more compression even with small images.
     for (unsigned i = 0; i < 7; i++)
-        assert(camera_quality_next(&window, 28, 4000, true, 110000) == 28);
-    assert(camera_quality_next(&window, 28, 4000, true, 10000) == 30);
-    assert(camera_quality_next(&window, 42, MAX_JPEG + 1, false, 0) == 42);
+        assert(camera_quality_next(&window, 28, 4000, true, 110000, 110000) == 28);
+    assert(camera_quality_next(&window, 28, 4000, true, 10000, 10000) == 30);
+    assert(camera_quality_next(&window, 42, MAX_JPEG + 1, false, 0, 0) == 42);
     for (unsigned i = 0; i < 8; i++)
-        assert(camera_quality_next(&window, 20, 4000, true, 20000) == 20);
+        assert(camera_quality_next(&window, 20, 4000, true, 20000, 20000) == 20);
 }
 
 int main(void)

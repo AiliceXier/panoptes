@@ -82,7 +82,7 @@ bool radio_send(const video_packet_t *p)
     return false;
 }
 
-bool radio_read(video_packet_t *p, int *rssi)
+bool radio_read(video_packet_t *p)
 {
     sx128x_irq_mask_t irq;
     RADIO(sx128x_get_irq_status(&dev, &irq));
@@ -93,9 +93,12 @@ bool radio_read(video_packet_t *p, int *rssi)
     RADIO(sx128x_get_rx_buffer_status(&dev, &buf));
     if (buf.pld_len_in_bytes != sizeof(*p)) return false;
     RADIO(sx128x_read_buffer(&dev, buf.buffer_start_pointer, (uint8_t *)p, sizeof(*p)));
-    if (!valid_packet(p)) return false;
+    return valid_packet(p);
+}
+
+int radio_packet_rssi(void)
+{
     sx128x_pkt_status_gfsk_t status;
     RADIO(sx128x_get_gfsk_pkt_status(&dev, &status));
-    *rssi = status.rssi;
-    return true;
+    return status.rssi;
 }

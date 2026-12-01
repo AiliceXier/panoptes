@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "video.h"
+#include "display_strips.h"
 
 #include "driver/spi_master.h"
 #include "esp_err.h"
@@ -22,12 +23,10 @@ enum {
     LCD_CS = 10,
     LCD_DC = 9,
     LCD_RST = 8,
-    LCD_WIDTH = 320,
     LCD_HEIGHT = 240,
     TEXT_ROWS = 12,
-    STRIP_ROWS = 16,
-    LCD_ROW_BYTES = LCD_WIDTH * sizeof(uint16_t),
     FRAME_BYTES = LCD_HEIGHT * LCD_ROW_BYTES,
+    INTERNAL_RESERVE = 32768,
 };
 
 static const char *TAG = "lcd_photo";
@@ -41,7 +40,7 @@ static bool color_transfer_done(esp_lcd_panel_io_handle_t io,
     return wake_task == pdTRUE;
 }
 
-static esp_lcd_panel_handle_t init_panel(SemaphoreHandle_t transfer_done)
+static esp_lcd_panel_handle_t init_panel(SemaphoreHandle_t transfer_done, int max_transfer_bytes)
 {
     const spi_bus_config_t bus = {
         .sclk_io_num = LCD_SCK,
@@ -49,7 +48,7 @@ static esp_lcd_panel_handle_t init_panel(SemaphoreHandle_t transfer_done)
         .miso_io_num = -1,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = FRAME_BYTES,
+        .max_transfer_sz = max_transfer_bytes,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
     const esp_lcd_panel_io_spi_config_t panel_io = {
@@ -84,7 +83,7 @@ static esp_lcd_panel_handle_t init_panel(SemaphoreHandle_t transfer_done)
 }
 
 
-static uint8_t *pixels, *dma_strip;
+static uint8_t *pixels, *dma_strips[2];
 static bool direct_dma;
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t done;
@@ -124,16 +123,20 @@ static void text_line(int y, const char *str)
 void display_init(void)
 {
     const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
-    if (heap_caps_get_largest_free_block(caps) >= FRAME_BYTES + 32768)
+    if (heap_caps_get_largest_free_block(caps) >= FRAME_BYTES + INTERNAL_RESERVE)
         pixels = heap_caps_calloc(1, FRAME_BYTES, caps);
     direct_dma = pixels != NULL;
     if (!direct_dma) {
         pixels = heap_caps_calloc(1, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        dma_strip = heap_caps_malloc(STRIP_ROWS * LCD_ROW_BYTES, caps);
+        dma_strips[0] = heap_caps_malloc(STRIP_BYTES, caps);
     }
     done = xSemaphoreCreateBinary();
-    ESP_ERROR_CHECK(pixels && (direct_dma || dma_strip) && done ? ESP_OK : ESP_ERR_NO_MEM);
-    panel = init_panel(done);
+    ESP_ERROR_CHECK(pixels && (direct_dma || dma_strips[0]) && done ? ESP_OK : ESP_ERR_NO_MEM);
+    panel = init_panel(done, direct_dma ? FRAME_BYTES : STRIP_BYTES);
+    if (!direct_dma && heap_caps_get_largest_free_block(caps) >= STRIP_BYTES + INTERNAL_RESERVE)
+        dma_strips[1] = heap_caps_malloc(STRIP_BYTES, caps);
+    ESP_LOGI(TAG, "LCD DMA: %s", direct_dma ? "full frame" :
+             (dma_strips[1] ? "two strips" : "one strip"));
 }
 
 bool display_decode(const picture_t *p)
@@ -155,6 +158,16 @@ static void battery_label(char out[8], uint16_t mv)
     int percent = battery_percent(mv);
     if (percent < 0 || percent > 100) strcpy(out, "--");
     else snprintf(out, 8, "%d%%", percent);
+}
+
+static void submit_pixels(int y, int rows, const uint8_t *data)
+{
+    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, LCD_WIDTH, y + rows, data));
+}
+
+static void wait_for_pixels(void)
+{
+    ESP_ERROR_CHECK(xSemaphoreTake(done, pdMS_TO_TICKS(200)) ? ESP_OK : ESP_ERR_TIMEOUT);
 }
 
 void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
@@ -179,14 +192,9 @@ void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, in
     text_line(TEXT_ROWS, txt);
     wait_on_panel = !live;
     if (direct_dma) {
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_WIDTH, rows, pixels));
-        ESP_ERROR_CHECK(xSemaphoreTake(done, pdMS_TO_TICKS(200)) ? ESP_OK : ESP_ERR_TIMEOUT);
-        return;
-    }
-    for (int y = 0; y < rows; y += STRIP_ROWS) {
-        int count = rows - y < STRIP_ROWS ? rows - y : STRIP_ROWS;
-        memcpy(dma_strip, pixels + y*LCD_ROW_BYTES, count*LCD_ROW_BYTES);
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, LCD_WIDTH, y + count, dma_strip));
-        ESP_ERROR_CHECK(xSemaphoreTake(done, pdMS_TO_TICKS(200)) ? ESP_OK : ESP_ERR_TIMEOUT);
+        submit_pixels(0, rows, pixels);
+        wait_for_pixels();
+    } else {
+        display_flush_strips(pixels, rows, dma_strips, submit_pixels, wait_for_pixels);
     }
 }

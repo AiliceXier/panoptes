@@ -12,7 +12,8 @@ unsigned radio_channel(uint32_t frame_id);
 void radio_tune(unsigned mhz);
 void radio_listen(void);
 bool radio_send(const video_packet_t *p);
-bool radio_read(video_packet_t *p, int *rssi);
+bool radio_read(video_packet_t *p);
+int radio_packet_rssi(void);
 
 void camera_run(void);
 void receiver_run(void);
@@ -23,6 +24,7 @@ typedef struct {
     uint32_t id, crc32;
     int rssi;
     unsigned mhz;
+    int64_t first_fragment_us, assembled_us;
 } picture_t;
 void display_init(void);
 bool display_decode(const picture_t *picture);

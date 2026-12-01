@@ -17,6 +17,9 @@ RECOVERY_TICK = re.compile(r"\((\d+)\) (?:camera|screen): "
                            r"(?:TX frame=|BENCH |LCD frames=|WAIT no fresh frame|LIVE frame=)")
 SCENE_RESULT = re.compile(r"camera: SCENE ms=(\d+) samples=(\d+) invalid=\d+ oversized=\d+ "
                           r"jpeg_bytes=\d+ p95_bytes=(?:-1|\d+) max_bytes=\d+\b")
+ANSI_COLOR = re.compile(r"\x1b\[[\d;]*m")
+BOOT_BANNER = re.compile(r"I \(\d+\) video: (CAMERA|DISPLAY) board running a3_video"
+                         r"(?: mode=(FHSS|FIX-\d{4})(?: elf_sha256=([0-9a-fA-F]{1,64}))?)?")
 # LCD stats run every 1 s. Allow 0.5 s for panel and task latency, below two report periods.
 MAX_LCD_REPORT_GAP_MS = 1500
 
@@ -52,6 +55,41 @@ def counter_delta(current, previous):
     """Forward change of a uint32 counter, rejecting a reset during the test."""
     delta = (current - previous) & 0xffffffff
     return delta if delta < (1 << 31) else None
+
+
+def boot_banner(line):
+    if " board running a3_video" in line:
+        return BOOT_BANNER.fullmatch(ANSI_COLOR.sub("", line).strip())
+    return None
+
+
+class FirmwarePair:
+    def __init__(self, camera_port, screen_port):
+        self.roles = {camera_port: "CAMERA", screen_port: "DISPLAY"}
+        self.images = {camera_port: (None, None), screen_port: (None, None)}
+
+    def observe(self, port, banner):
+        if not banner or port not in self.roles:
+            return None
+        role, mode, digest = banner.groups()
+        if role != self.roles[port]:
+            return f"firmware role mismatch: {port} reports {role}, expected {self.roles[port]}"
+        # Only the full ELF SHA identifies a build. An old banner still identifies the role.
+        digest = digest.lower() if digest and len(digest) == 64 else None
+        self.images[port] = (mode, digest)
+        (cam_mode, cam_sha), (lcd_mode, lcd_sha) = self.images.values()
+        if cam_mode and lcd_mode and cam_mode != lcd_mode:
+            return f"firmware mode mismatch: camera={cam_mode} screen={lcd_mode}"
+        if cam_sha and lcd_sha and cam_sha != lcd_sha:
+            return f"firmware ELF mismatch: camera={cam_sha} screen={lcd_sha}"
+        return None
+
+    def summary(self):
+        missing = [port for port, (_, digest) in self.images.items() if not digest]
+        if missing:
+            return "FIRMWARE UNVERIFIED: no complete startup fingerprint on " + ", ".join(missing)
+        mode, digest = next(iter(self.images.values()))
+        return f"FIRMWARE MATCH mode={mode} elf_sha256={digest}"
 
 
 def capture_problem(camera_port, screen_port, tx_ports, lcd_ports):
@@ -121,6 +159,7 @@ class RecoveryTest:
         self.commands = commands
         self.camera_port = camera_port
         self.screen_port = screen_port
+        self.firmware = FirmwarePair(camera_port, screen_port)
         self.clock = clock
         self.last_board_tick = {}
         self.round = 0
@@ -145,11 +184,15 @@ class RecoveryTest:
     def update(self, name, line, now):
         if name not in (self.camera_port, self.screen_port):
             return None
+        banner = boot_banner(line)
+        mismatch = self.firmware.observe(name, banner)
+        if mismatch:
+            return self.fail(mismatch)
         if self.phase not in ("initial", "done") and now < self.requested_at:
             # The UART reader had already queued this line when p was requested.
             return None
         role = "CAMERA" if name == self.camera_port else "DISPLAY"
-        if self.phase != "initial" and f"video: {role} board running a3_video" in line:
+        if self.phase != "initial" and banner and banner[1] == role:
             return self.fail(f"{role} restarted during recovery test")
         stamp = RECOVERY_TICK.search(line)
         if stamp:
@@ -254,10 +297,13 @@ def replay(path, test):
                     test.requested_at = max(test.requested_at, received)
                 continue
             result = test.update(port, line, received)
+            if test.phase == "done" and test.good:
+                print(test.firmware.summary())
             if result:
                 print(result)
             if test.phase == "done":
                 return int(not test.good)
+    print(test.firmware.summary())
     print(f"INCOMPLETE round={test.round} phase={test.phase}", file=sys.stderr)
     return 1
 
@@ -301,6 +347,7 @@ def main():
     workers = [threading.Thread(target=read_port, args=(serial, name, messages, stop, outgoing))
                for name, outgoing in ((args.camera_port, commands), (args.screen_port, None))]
     failed = False
+    firmware = test.firmware if args.recovery else FirmwarePair(args.camera_port, args.screen_port)
     tx_ports, lcd_ports = set(), set()
     with (args.out or Path("bench.log")).open("w", encoding="utf-8") as log:
         # Keep replay on the same clock as live evaluation if the host clock is adjusted.
@@ -328,8 +375,15 @@ def main():
                 if line.startswith("SERIAL ERROR:"):
                     failed = True
                     break
+                mismatch = None if args.recovery else firmware.observe(name, boot_banner(line))
+                if mismatch:
+                    failed = True
+                    write(received, "BENCH", f"BENCH FAIL {mismatch}")
+                    break
                 if test:
                     result = test.update(name, line, received)
+                    if test.phase == "done" and test.good:
+                        write(received, "BENCH", firmware.summary())
                     if result:
                         stamp = test.requested_at if args.recovery and test.phase == "request" else received
                         write(stamp, "BENCH", result)
@@ -340,7 +394,9 @@ def main():
                         tx_ports.add(name)
                     if LCD_STATS.search(line):
                         lcd_ports.add(name)
-            if test and test.phase != "done":
+            if not failed and (test is None or test.phase != "done"):
+                write(time.monotonic(), "BENCH", firmware.summary())
+            if not failed and test and test.phase != "done":
                 reason = test.incomplete() if args.scene else f"INCOMPLETE round={test.round} phase={test.phase}"
                 write(time.monotonic(), "BENCH", reason)
             elif test is None and not failed:

@@ -47,15 +47,18 @@ static void lcd_task(void *arg)
         picture_t p;
         bool available = xQueueReceive(images, &p, pdMS_TO_TICKS(50)) == pdTRUE;
         if (available) {
+            display_frame_times_t times = {.first_fragment_us = p.first_fragment_us,
+                .assembled_us = p.assembled_us, .dequeued_us = esp_timer_get_time()};
             bool verified = esp_rom_crc32_le(0, p.jpeg, p.length) == p.crc32;
             bool decoded = verified && display_decode(&p);
             xQueueSend(free_frames, &p.jpeg, portMAX_DELAY);
             if (decoded) {
+                times.paint_start_us = esp_timer_get_time();
                 display_paint(true, fps10, p.tx_mv, rx_mv, p.rssi, p.mhz, drawn + 1);
-                int64_t end = esp_timer_get_time();
-                display_window_add_frame(&window, end, p.length);
+                times.displayed_us = esp_timer_get_time();
+                display_window_add_frame(&window, p.length, &times);
                 if (waiting) ESP_LOGI("screen", "LIVE frame=%" PRIu32 " MHz=%u", p.id, p.mhz);
-                last_draw = end;
+                last_draw = times.displayed_us;
                 last_id = p.id;
                 last_rssi = p.rssi;
                 last_tx_mv = battery_percent(p.tx_mv) < 0 ? 0 : p.tx_mv;
@@ -91,13 +94,15 @@ static void lcd_task(void *arg)
         }
         if (now - window.start_us >= 60000000) {
             ESP_LOGI("screen", "WINDOW ms=%lld displayed=%" PRIu32 " max_gap_ms=%lld jpeg_bytes=%" PRIu32
-                     " assembled=%" PRIu32 " xor_repaired=%" PRIu32 " partial_abandoned=%" PRIu32 " queue_dropped=%" PRIu32,
+                     " assembled=%" PRIu32 " xor_repaired=%" PRIu32 " partial_abandoned=%" PRIu32 " queue_dropped=%" PRIu32
+                     " rx_assembly_us=%" PRId64 " rx_queue_us=%" PRId64 " rx_decode_us=%" PRId64 " rx_paint_us=%" PRId64,
                      (long long)((now - window.start_us) / 1000), window.frames,
                      (long long)(display_window_max_gap(&window, now) / 1000), window.jpeg_bytes,
                      counts.assembly.assembled - baseline.assembly.assembled,
                      counts.assembly.xor_repaired - baseline.assembly.xor_repaired,
                      counts.assembly.partial_abandoned - baseline.assembly.partial_abandoned,
-                     counts.queue_dropped - baseline.queue_dropped);
+                     counts.queue_dropped - baseline.queue_dropped,
+                     window.assembly_us, window.queue_us, window.decode_us, window.paint_us);
             baseline = counts;
             window = display_window_begin(now);
         }
@@ -122,24 +127,32 @@ void receiver_run(void)
     assembly_t frame = {0};
     xQueueReceive(free_frames, &frame.jpeg, portMAX_DELAY);
     radio_listen();
-    int64_t last_yield = esp_timer_get_time(), last_rx = 0;
+    int64_t last_yield = esp_timer_get_time(), last_rx = 0, first_fragment_us = 0;
+    int frame_rssi = 0;
 #ifdef CONFIG_A3_FHSS
     fhss_rx_t hopping = {0};
 #endif
     for (;;) {
         video_packet_t p;
-        int rssi;
         int64_t now = esp_timer_get_time();
-        bool received = radio_read(&p, &rssi);
+        bool received = radio_read(&p);
 #ifdef CONFIG_A3_FHSS
         received = received && mhz == radio_channel(p.frame_id);
 #endif
         fragment_result_t result = FRAGMENT_IGNORED;
-        if (received) result = assemble_fragment(&frame, &p);
+        if (received) {
+            bool new_frame = !frame.active || frame.session != p.session || frame.frame_id != p.frame_id;
+            result = assemble_fragment(&frame, &p);
+            if (new_frame && result != FRAGMENT_IGNORED) {
+                first_fragment_us = now;
+                frame_rssi = radio_packet_rssi();
+            }
+        }
         // Duplicates and stale parity must not delay rendezvous or retune the receiver.
         if (result != FRAGMENT_IGNORED) last_rx = now;
         unsigned queue_dropped = 0;
         if (result == FRAME_READY) {
+            int64_t assembled_us = esp_timer_get_time();
             picture_t old;
             if (xQueueReceive(images, &old, 0)) {
                 xQueueSend(free_frames, &old.jpeg, portMAX_DELAY);
@@ -148,7 +161,8 @@ void receiver_run(void)
             uint8_t *next;
             if (xQueueReceive(free_frames, &next, 0)) {
                 picture_t ready = {.jpeg = frame.jpeg, .length = frame.length, .tx_mv = p.battery_mv,
-                    .id = p.frame_id, .crc32 = frame.crc32, .rssi = rssi, .mhz = mhz};
+                    .id = p.frame_id, .crc32 = frame.crc32, .rssi = frame_rssi, .mhz = mhz,
+                    .first_fragment_us = first_fragment_us, .assembled_us = assembled_us};
                 frame.jpeg = next;
                 xQueueSend(images, &ready, portMAX_DELAY);
             } else queue_dropped++;
