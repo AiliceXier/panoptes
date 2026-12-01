@@ -40,6 +40,7 @@ void app_main(void)
     }
     log_firmware(camera ? "CAMERA" : "DISPLAY");
     battery_init();
+    radio_bus_init();
     if (camera) camera_run();
     else receiver_run();
 }

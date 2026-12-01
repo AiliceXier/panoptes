@@ -170,10 +170,11 @@ static void wait_for_pixels(void)
     ESP_ERROR_CHECK(xSemaphoreTake(done, pdMS_TO_TICKS(200)) ? ESP_OK : ESP_ERR_TIMEOUT);
 }
 
-void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
+void display_paint(screen_state_t state, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
                    uint32_t screen_frame)
 {
     static bool wait_on_panel;
+    const bool live = state == SCREEN_LIVE;
     const int rows = !live && wait_on_panel ? 2 * TEXT_ROWS : LCD_HEIGHT;
     char txt[62], tx[8], rx[8];
     battery_label(tx, tx_mv);
@@ -184,11 +185,15 @@ void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, in
 #else
     const char *mode = "FIX";
 #endif
-    snprintf(txt, sizeof(txt), "%s %s %uMHZ 320X240 %u.%u FPS", live ? "LIVE" : "WAIT", mode, mhz,
-             fps10/10, fps10%10);
+    if (state == SCREEN_WAIT_RADIO)
+        snprintf(txt, sizeof(txt), "WAIT %s RF INIT 320X240 0.0 FPS", mode);
+    else
+        snprintf(txt, sizeof(txt), "%s %s %uMHZ 320X240 %u.%u FPS", live ? "LIVE" : "WAIT", mode, mhz,
+                 fps10/10, fps10%10);
     text_line(0, txt);
     if (live) snprintf(txt, sizeof(txt), "CAM %s LCD %s RSSI %d DBM N%" PRIu32, tx, rx, rssi, screen_frame);
-    else snprintf(txt, sizeof(txt), "CAM -- LCD %s WAITING FOR VIDEO N%" PRIu32, rx, screen_frame);
+    else snprintf(txt, sizeof(txt), "CAM -- LCD %s %s N%" PRIu32, rx,
+                  state == SCREEN_WAIT_RADIO ? "LOCAL E28" : "WAITING FOR VIDEO", screen_frame);
     text_line(TEXT_ROWS, txt);
     wait_on_panel = !live;
     if (direct_dma) {

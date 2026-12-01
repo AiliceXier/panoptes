@@ -36,8 +36,11 @@ static void lcd_task(void *arg)
     unsigned fps10 = 0;
     uint16_t last_tx_mv = 0;
     int64_t last_draw = 0;
-    bool waiting = true;
-    display_paint(false, 0, 0, rx_mv, 0, radio_channel(0), drawn);
+    portENTER_CRITICAL(&stats_lock);
+    unsigned mhz = link_stats.mhz;
+    portEXIT_CRITICAL(&stats_lock);
+    screen_state_t state = mhz ? SCREEN_WAIT_VIDEO : SCREEN_WAIT_RADIO;
+    display_paint(state, 0, 0, rx_mv, 0, mhz, drawn);
     int64_t report = esp_timer_get_time();
     display_window_t window = display_window_begin(report);
     portENTER_CRITICAL(&stats_lock);
@@ -54,41 +57,45 @@ static void lcd_task(void *arg)
             xQueueSend(free_frames, &p.jpeg, portMAX_DELAY);
             if (decoded) {
                 times.paint_start_us = esp_timer_get_time();
-                display_paint(true, fps10, p.tx_mv, rx_mv, p.rssi, p.mhz, drawn + 1);
+                display_paint(SCREEN_LIVE, fps10, p.tx_mv, rx_mv, p.rssi, p.mhz, drawn + 1);
                 times.displayed_us = esp_timer_get_time();
                 display_window_add_frame(&window, p.length, &times);
-                if (waiting) ESP_LOGI("screen", "LIVE frame=%" PRIu32 " MHz=%u", p.id, p.mhz);
+                if (state != SCREEN_LIVE) ESP_LOGI("screen", "LIVE frame=%" PRIu32 " MHz=%u", p.id, p.mhz);
                 last_draw = times.displayed_us;
                 last_id = p.id;
                 last_rssi = p.rssi;
                 last_tx_mv = battery_percent(p.tx_mv) < 0 ? 0 : p.tx_mv;
-                waiting = false;
+                state = SCREEN_LIVE;
                 drawn++;
             } else errors++;
         }
         int64_t now = esp_timer_get_time();
         uint32_t packets;
-        unsigned mhz;
         portENTER_CRITICAL(&stats_lock);
         uint16_t channels = link_stats.channels_seen;
         rx_counts_t counts = link_stats.counts;
         packets = link_stats.packets;
         mhz = link_stats.mhz;
         portEXIT_CRITICAL(&stats_lock);
-        if (!waiting && now-last_draw >= 350000) {
-            display_paint(false, 0, 0, rx_mv, 0, mhz, drawn);
-            waiting = true;
-            ESP_LOGW("screen", "WAIT no fresh frame");
+        bool report_due = now-report >= 1000000;
+        if (report_due) rx_mv = battery_read_mv();
+        bool lost_video = state == SCREEN_LIVE && now-last_draw >= 350000;
+        bool started_listening = state == SCREEN_WAIT_RADIO && mhz != 0;
+        if (lost_video || started_listening || (report_due && state != SCREEN_LIVE)) {
+            state = mhz ? SCREEN_WAIT_VIDEO : SCREEN_WAIT_RADIO;
+            display_paint(state, 0, 0, rx_mv, 0, mhz, drawn);
+            if (lost_video) ESP_LOGW("screen", "WAIT no fresh frame");
         }
-        if (now-report >= 1000000) {
+        if (report_due) {
             fps10 = (unsigned)((drawn-report_drawn)*10000000LL/(now-report));
-            rx_mv = battery_read_mv();
+            bool live = state == SCREEN_LIVE;
             char rssi_label[12] = "--";
-            if (!waiting) snprintf(rssi_label, sizeof(rssi_label), "%d", last_rssi);
-            if (waiting) display_paint(false, 0, 0, rx_mv, 0, mhz, drawn);
+            char mhz_label[12] = "--";
+            if (live) snprintf(rssi_label, sizeof(rssi_label), "%d", last_rssi);
+            if (mhz) snprintf(mhz_label, sizeof(mhz_label), "%u", mhz);
             ESP_LOGI("screen", "LCD frames=%" PRIu32 " last=%" PRIu32 " fps=%u.%u packets=%" PRIu32
-                     " errors=%" PRIu32 " RSSI=%s live=%d MHz=%u channels=0x%04x battery_mV=%u/%u", drawn, last_id, fps10/10, fps10%10,
-                     packets, errors, rssi_label, !waiting, mhz, channels, waiting ? 0 : last_tx_mv, rx_mv);
+                     " errors=%" PRIu32 " RSSI=%s live=%d MHz=%s channels=0x%04x battery_mV=%u/%u", drawn, last_id, fps10/10, fps10%10,
+                     packets, errors, rssi_label, live, mhz_label, channels, live ? last_tx_mv : 0, rx_mv);
             report = now;
             report_drawn = drawn;
         }
@@ -111,7 +118,6 @@ static void lcd_task(void *arg)
 
 void receiver_run(void)
 {
-    radio_init();
     free_frames = xQueueCreate(3, sizeof(uint8_t *));
     images = xQueueCreate(1, sizeof(picture_t));
     ESP_ERROR_CHECK(free_frames && images ? ESP_OK : ESP_ERR_NO_MEM);
@@ -120,13 +126,14 @@ void receiver_run(void)
         ESP_ERROR_CHECK(buf ? ESP_OK : ESP_ERR_NO_MEM);
         xQueueSend(free_frames, &buf, portMAX_DELAY);
     }
-    unsigned mhz = radio_channel(0);
-    update_channel(mhz);
     ESP_ERROR_CHECK(xTaskCreatePinnedToCore(lcd_task, "lcd", 8192, NULL, 5, NULL, 1) == pdPASS
                     ? ESP_OK : ESP_ERR_NO_MEM);
+    radio_init(true);
+    unsigned mhz = radio_channel(0);
+    // A nonzero frequency is published only after the initial SetRx succeeds.
+    update_channel(mhz);
     assembly_t frame = {0};
     xQueueReceive(free_frames, &frame.jpeg, portMAX_DELAY);
-    radio_listen();
     int64_t last_yield = esp_timer_get_time(), last_rx = 0, first_fragment_us = 0;
     int frame_rssi = 0;
 #ifdef CONFIG_A3_FHSS

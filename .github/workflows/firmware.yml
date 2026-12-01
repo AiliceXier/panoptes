@@ -20,6 +20,7 @@ jobs:
       - name: Check host regressions
         run: |
           cc -std=c11 -Wall -Wextra -Werror main/wire.c tests/wire_test.c -o /tmp/a3-wire && /tmp/a3-wire
+          cc -std=c11 -Wall -Wextra -Werror -Imain/semtech main/radio_startup.c main/semtech/sx128x.c tests/radio_startup_test.c -o /tmp/a3-radio && /tmp/a3-radio
           cc -std=c11 -Wall -Wextra -Werror tests/display_window_test.c -o /tmp/a3-window && /tmp/a3-window
           cc -std=c11 -Wall -Wextra -Werror tests/display_strips_test.c -o /tmp/a3-strips && /tmp/a3-strips
           cc -std=c11 -Wall -Wextra -Werror tests/camera_scene_test.c -o /tmp/a3-scene && /tmp/a3-scene
@@ -88,6 +89,9 @@ jobs:
             printf 'build=%s/%s/actions/runs/%s/attempts/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           } > package/BUILD.txt
           cd package
+          { printf '%s\0' BUILD.txt; find firmware -type f -print0; } |
+            sort -z | xargs -0 sha256sum > SHA256SUMS
+          python3 -B tools/flash_pair.py --check-only
           # Each untouched record is valid input with no measured results (exit 1).
           check_empty_record() {
             local status=0

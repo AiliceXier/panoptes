@@ -53,8 +53,17 @@ static bool send_frame(camera_fb_t *fb, uint32_t session, uint32_t id, uint16_t 
 
 void camera_run(void)
 {
-    radio_init();
-    ESP_ERROR_CHECK(esp_camera_init(&camera));
+    radio_init(false);
+    // esp32-camera 2.1.9 releases its SCCB and camera resources after a failed
+    // probe. Missing sensors and sensors without JPEG share this return code.
+    esp_err_t err;
+    while ((err = esp_camera_init(&camera)) == ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW("camera", "No supported JPEG sensor ready. Check the OV2640 and DVP ribbon "
+                 "with power off. Retrying in 5 s");
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+    ESP_ERROR_CHECK(err);
+    ESP_LOGI("camera", "QVGA JPEG sensor ready");
     sensor_t *sensor = esp_camera_sensor_get();
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 256, 0, 0, NULL, 0));
     uint32_t session = esp_random(), id = 0;

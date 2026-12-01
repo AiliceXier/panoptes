@@ -91,35 +91,89 @@ static void check_delayed_previous_session(void)
     assert(frame.session == 456 && frame.frame_id == 0);
 }
 
-// Exercise the same hop policy as receiver_run, advancing a virtual clock.
-static void check_single_blocked_channel(unsigned blocked_mhz, unsigned period_us)
+// The transmitter emits a short burst 2 ms into each slot. A missed burst cannot
+// be picked up later in that slot, even if the receiver then retunes correctly.
+typedef struct {
+    fhss_rx_t rx;
+    int64_t now, last_progress;
+    unsigned mhz;
+} hop_sim_t;
+
+static bool simulate_hop(hop_sim_t *sim, uint32_t id, unsigned period_us, bool muted)
+{
+    unsigned tx_mhz = fhss_mhz(id);
+    unsigned duration = period_us + 1000 * (id % 3);
+    bool received = false;
+    for (unsigned t = 0; t < duration; t += 1000) {
+        int64_t now = sim->now + t;
+        if (t == 2000 && !muted && sim->mhz == tx_mhz) {
+            video_packet_t p = {.frame_id = id, .session = 1, .jpeg_len = 4};
+            sim->mhz = fhss_on_fragment(&sim->rx, &p, true, now);
+            sim->last_progress = now;
+            received = true;
+        } else {
+            sim->mhz = fhss_on_silence(&sim->rx, sim->mhz, now, now - sim->last_progress);
+        }
+    }
+    sim->now += duration;
+    return received;
+}
+
+static void check_blocked_channels(uint16_t blocked, unsigned phase,
+                                   unsigned period_us, unsigned block_start)
+{
+    hop_sim_t sim = {.mhz = fhss_mhz(0)};
+    int64_t first = -1;
+    unsigned steady = 0, available = 0, restored = 0;
+    for (unsigned i = 0; i < 352; i++) {
+        uint32_t id = i + phase;
+        bool muted = i >= block_start && i < 320 && (blocked & (1u << (id % 16)));
+        bool received = simulate_hop(&sim, id, period_us, muted);
+        if (received && first < 0) first = sim.last_progress;
+        if (i >= 192 && i < 320) {
+            steady += received;
+            available += !muted;
+        }
+        if (i >= 320) restored += received;
+    }
+    assert(first >= 0 && first < 5000000);
+    assert(steady == available); // all usable slots over eight sweeps
+    assert(restored == 32 && sim.rx.suspect_slots == 0);
+}
+
+static void check_full_outage(unsigned phase, unsigned period_us)
+{
+    hop_sim_t sim = {.mhz = fhss_mhz(0)};
+    for (unsigned i = 0; i < 32; i++) simulate_hop(&sim, i + phase, period_us, false);
+    uint32_t id = 32 + phase;
+    int64_t end = sim.now + 10000000;
+    while (sim.now < end) simulate_hop(&sim, id++, period_us, true);
+    int64_t resume = sim.now;
+    while (!simulate_hop(&sim, id++, period_us, false)) assert(sim.now - resume < 5000000);
+    assert(sim.last_progress - resume < 5000000);
+    for (unsigned i = 0; i < 32; i++) assert(simulate_hop(&sim, id++, period_us, false));
+}
+
+static void check_probe_guards(void)
 {
     fhss_rx_t rx = {0};
-    unsigned mhz = fhss_mhz(0);
-    int first = -1;
-    unsigned steady = 0, restored = 0;
-    int64_t last_progress = 0, start = 0;
-    for (unsigned id = 0; id < 288; id++) {
-        unsigned tx_mhz = fhss_mhz(id);
-        unsigned duration = period_us + 1000 * (id % 3);
-        for (unsigned t = 0; t < duration; t += 1000) {
-            int64_t now = start + t;
-            if (t == 2000 && mhz == tx_mhz && (mhz != blocked_mhz || id >= 256)) {
-                video_packet_t p = {.frame_id = id, .session = 1, .jpeg_len = 4};
-                mhz = fhss_on_fragment(&rx, &p, true, now);
-                last_progress = now;
-                if (first < 0) first = (int)id;
-                if (id >= 128 && id < 256) steady++;
-                if (id >= 256) restored++;
-            } else {
-                mhz = fhss_on_silence(&rx, mhz, now, now - last_progress);
-            }
-        }
-        start += duration;
-    }
-    assert(first >= 0 && first * (int)(period_us + 2000) < 5000000);
-    assert(steady == 120); // all eight sweeps delivered every usable frequency
-    assert(restored == 32 && rx.suspect_mhz == 0);
+    video_packet_t p = {.frame_id = 16, .session = 1, .jpeg_len = 4};
+    unsigned expected = fhss_on_fragment(&rx, &p, true, 0);
+    assert(fhss_on_silence(&rx, expected, 250000, 250000) == expected);
+    assert(rx.suspect_slots == 0);
+
+    // Both frequencies were missed before; a late scheduler poll cannot skip
+    // the second probe immediately after selecting it.
+    rx.suspect_slots = (1u << 1) | (1u << 2);
+    unsigned second = fhss_on_silence(&rx, expected, 260000, 260000);
+    assert(second == fhss_mhz(18));
+    assert(fhss_on_silence(&rx, second, 261000, 261000) == second);
+    p.frame_id = 18;
+    assert(fhss_on_fragment(&rx, &p, true, 262000) == fhss_mhz(19));
+    assert(rx.suspect_slots == (1u << 1));
+    p.session++;
+    fhss_on_fragment(&rx, &p, true, 262500);
+    assert(rx.suspect_slots == 0);
 }
 
 static void check_lost_tail(void)
@@ -140,9 +194,19 @@ int main(void)
     check_fragment_progress();
     check_delayed_previous_session();
     check_lost_tail();
-    for (unsigned i = 0; i < FHSS_CHANNEL_COUNT; i++) {
-        check_single_blocked_channel(fhss_mhz(i), 66000);
-        check_single_blocked_channel(fhss_mhz(i), 98000);
+    check_probe_guards();
+    unsigned periods[] = {66000, 80000, 100000};
+    for (unsigned r = 0; r < sizeof(periods) / sizeof(*periods); r++) {
+        for (unsigned phase = 0; phase < FHSS_CHANNEL_COUNT; phase++) {
+            check_full_outage(phase, periods[r]);
+            check_blocked_channels(0, phase, periods[r], 0);
+            check_blocked_channels(1u << phase, phase, periods[r], 0);
+            for (unsigned slot = 0; slot < FHSS_CHANNEL_COUNT; slot++) {
+                uint16_t pair = (1u << slot) | (1u << ((slot + 1) % FHSS_CHANNEL_COUNT));
+                check_blocked_channels(pair, phase, periods[r], 0);
+                check_blocked_channels(pair, phase, periods[r], 64);
+            }
+        }
     }
     assembly_t frame = {.jpeg = output};
     unsigned n = split(900, UINT32_MAX);

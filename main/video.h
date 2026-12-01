@@ -7,7 +7,8 @@ void battery_init(void);
 uint16_t battery_read_mv(void);
 int battery_percent(uint16_t mv);
 
-void radio_init(void);
+void radio_bus_init(void);
+void radio_init(bool listen);
 unsigned radio_channel(uint32_t frame_id);
 void radio_tune(unsigned mhz);
 void radio_listen(void);
@@ -28,5 +29,6 @@ typedef struct {
 } picture_t;
 void display_init(void);
 bool display_decode(const picture_t *picture);
-void display_paint(bool live, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
+typedef enum { SCREEN_WAIT_RADIO, SCREEN_WAIT_VIDEO, SCREEN_LIVE } screen_state_t;
+void display_paint(screen_state_t state, unsigned fps10, uint16_t tx_mv, uint16_t rx_mv, int rssi, unsigned mhz,
                    uint32_t screen_frame);
