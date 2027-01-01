@@ -1,4 +1,22 @@
 menu "A3 video link"
+config A3_VGA_PROBE
+    bool "Camera-only VGA JPEG size probe (no radio or display)"
+    default n
+    help
+        Measure JPEG sizes at a fixed quality within each 60 s camera window.
+        This diagnostic image cannot stream video.
+config A3_PROBE_SWEEP
+    bool "Repeat VGA probe at JPEG qualities 22, 26, 30 and 34"
+    depends on A3_VGA_PROBE
+    default n
+    help
+        Discard queued frames after every switch and measure each setting
+        for 60 seconds. Repeat the four settings until power-off.
+config A3_PROBE_QUALITY
+    int "VGA probe JPEG quality (lower values mean less compression)"
+    range 20 42
+    default 26
+    depends on A3_VGA_PROBE && !A3_PROBE_SWEEP
 config A3_FHSS
     bool "Hop frequency after each frame (16 frequencies)"
     default n

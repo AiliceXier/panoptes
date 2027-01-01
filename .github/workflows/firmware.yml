@@ -1,0 +1,179 @@
+name: ESP32-S3 firmware
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check host regressions
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror main/wire.c tests/wire_test.c -o /tmp/a3-wire && /tmp/a3-wire
+          cc -std=c11 -Wall -Wextra -Werror -Imain/semtech main/radio_startup.c main/semtech/sx128x.c tests/radio_startup_test.c -o /tmp/a3-radio && /tmp/a3-radio
+          cc -std=c11 -Wall -Wextra -Werror tests/display_window_test.c -o /tmp/a3-window && /tmp/a3-window
+          cc -std=c11 -Wall -Wextra -Werror tests/display_strips_test.c -o /tmp/a3-strips && /tmp/a3-strips
+          cc -std=c11 -Wall -Wextra -Werror tests/camera_scene_test.c -o /tmp/a3-scene && /tmp/a3-scene
+          cc -std=c11 -Wall -Wextra -Werror tests/battery_sample_test.c -o /tmp/a3-battery && /tmp/a3-battery
+          cc -std=c11 -Wall -Wextra -Werror tests/display_glyph_test.c -o /tmp/a3-glyph && /tmp/a3-glyph
+          cc -std=c11 -Wall -Wextra -Werror tests/vga_jpeg_test.c -o /tmp/a3-vga-jpeg && /tmp/a3-vga-jpeg
+          cc -std=c11 -Wall -Wextra -Werror tests/a4_fec_test.c prototype/a4_fec.c -o /tmp/a4-fec && /tmp/a4-fec
+          cc -std=c11 -Wall -Wextra -Werror tests/probe_sweep_test.c -o /tmp/a3-sweep && /tmp/a3-sweep
+          cc -std=c11 -O2 -Wall -Wextra -Werror tests/a4_wire_test.c prototype/a4_wire.c prototype/a4_fec.c -o /tmp/a4-wire && /tmp/a4-wire
+          cc -std=c11 -O2 -Wall -Wextra -Werror tools/a4_burst.c prototype/a4_wire.c prototype/a4_fec.c -o /tmp/a4-burst && /tmp/a4-burst
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Ibench/main -Iprototype tests/bench_link_test.c bench/main/bench_link.c prototype/a4_wire.c prototype/a4_fec.c -o /tmp/a4-link && /tmp/a4-link
+          python3 -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Check A4 memory safety on Linux
+        run: |
+          cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie \
+            tests/a4_wire_test.c prototype/a4_wire.c prototype/a4_fec.c -o /tmp/a4-sanitize
+          /tmp/a4-sanitize
+          cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie \
+            -Ibench/main -Iprototype tests/bench_link_test.c bench/main/bench_link.c prototype/a4_wire.c prototype/a4_fec.c -o /tmp/bench-sanitize
+          /tmp/bench-sanitize
+
+  bench:
+    name: ESP-IDF 5.5.5 / A4 dual-radio fixture
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build the isolated S3 fixture and stage only its flash images
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project/bench \
+            -e IDF_GIT_SAFE_DIR=/project -e IDF_TARGET=esp32s3 espressif/idf:v5.5.5 idf.py build
+          mkdir -p fixture/firmware fixture/tools
+          cp docs/A4_BENCH.md fixture/
+          cp tools/a4_capture.py tools/a4_bench.py fixture/tools/
+          (
+            cd bench/build
+            cp flash_args ../../fixture/firmware/
+            jq -er '.flash_files[]' flasher_args.json | while IFS= read -r image; do
+              cp --parents "$image" ../../fixture/firmware/
+            done
+          )
+          test -s fixture/firmware/a4_bench.bin
+          digest=$(sha256sum bench/build/a4_bench.elf | cut -d ' ' -f 1)
+          test "$(od -An -v -tx1 -j 176 -N 32 fixture/firmware/a4_bench.bin | tr -d '[:space:]')" = "$digest"
+          printf 'commit=%s\nmode=A4-BENCH\nelf_sha256=%s\n' "$(git rev-parse HEAD)" "$digest" > fixture/BUILD.txt
+          cd fixture
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panoptes-A4-BENCH-${{ github.event.pull_request.head.sha || github.sha }}
+          path: fixture/
+          if-no-files-found: error
+
+  build:
+    name: ESP-IDF 5.5.5 / ${{ matrix.mode }}
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [FHSS, FIX-2475, VGA-PROBE, VGA-SWEEP]
+    env:
+      RADIO_MODE: ${{ matrix.mode }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Build A3 firmware
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          config=sdkconfig.defaults
+          if [[ "$RADIO_MODE" == FIX-2475 ]]; then
+            printf '%s\n' 'CONFIG_A3_FHSS=n' 'CONFIG_A3_FIXED_MHZ=2475' > sdkconfig.ci-fixed
+            config="$config;sdkconfig.ci-fixed"
+          elif [[ "$RADIO_MODE" == VGA-PROBE ]]; then
+            printf '%s\n' 'CONFIG_A3_VGA_PROBE=y' 'CONFIG_A3_PROBE_QUALITY=26' > sdkconfig.ci-probe
+            config="$config;sdkconfig.ci-probe"
+          elif [[ "$RADIO_MODE" == VGA-SWEEP ]]; then
+            printf '%s\n' 'CONFIG_A3_VGA_PROBE=y' 'CONFIG_A3_PROBE_SWEEP=y' > sdkconfig.ci-sweep
+            config="$config;sdkconfig.ci-sweep"
+          fi
+          docker run --rm -v "$PWD:/project" -w /project \
+            -e IDF_GIT_SAFE_DIR=/project -e IDF_TARGET=esp32s3 -e SDKCONFIG_DEFAULTS="$config" \
+            espressif/idf:v5.5.5 idf.py build
+
+      - name: Check radio configuration and collect flash files
+        shell: bash
+        run: |
+          if [[ "$RADIO_MODE" == VGA-SWEEP ]]; then
+            jq -e '.A3_VGA_PROBE == true and .A3_PROBE_SWEEP == true' build/config/sdkconfig.json
+          elif [[ "$RADIO_MODE" == VGA-PROBE ]]; then
+            jq -e '.A3_VGA_PROBE == true and .A3_PROBE_SWEEP != true and .A3_PROBE_QUALITY == 26' build/config/sdkconfig.json
+          elif [[ "$RADIO_MODE" == FHSS ]]; then
+            jq -e '.A3_VGA_PROBE != true and .A3_FHSS == true' build/config/sdkconfig.json
+          else
+            jq -e '.A3_VGA_PROBE != true and .A3_FHSS == false and .A3_FIXED_MHZ == 2475' build/config/sdkconfig.json
+          fi
+          mkdir -p package/firmware package/tools package/docs package/prototype package/evidence
+          (
+            cd build
+            cp flash_args ../package/firmware/
+            jq -er '.flash_files[]' flasher_args.json | while IFS= read -r image; do
+              mkdir -p "../package/firmware/$(dirname "$image")"
+              cp "$image" "../package/firmware/$image"
+            done
+          )
+          cp tools/vga_sweep.py tools/a4_burst.c tools/flash_pair.py tools/observe.py tools/summarize.py tools/link_budget.py \
+            tools/field_report.py tools/field_record.example.json tools/field_recovery.example.json package/tools/
+          if [[ "$RADIO_MODE" != VGA-* ]]; then
+            cp '烧录两块板.cmd' package/
+          fi
+          cp QUICKSTART.md package/
+          cp prototype/a4_fec.c prototype/a4_fec.h prototype/a4_wire.c prototype/a4_wire.h package/prototype/
+          cp evidence/fhss-recovery.log evidence/fixed-2475MHz.log package/evidence/
+          cp docs/FINAL_PRODUCT.md docs/A4_REBUILD.md docs/A4_VALIDATION.md docs/A4_BENCH.md package/docs/
+          elf_sha256=$(sha256sum build/a3_video.elf | cut -d ' ' -f 1)
+          # ESP-IDF 5.5.5 calls elf2image with --elf-sha256-offset 0xb0 for apps.
+          image_elf_sha256=$(od -An -v -tx1 -j 176 -N 32 package/firmware/a3_video.bin | tr -d '[:space:]')
+          test "$image_elf_sha256" = "$elf_sha256"
+          {
+            printf 'commit=%s\nmode=%s\nesp_idf=v5.5.5\ntarget=esp32s3\n' "$SOURCE_SHA" "$RADIO_MODE"
+            printf 'elf_sha256=%s\n' "$elf_sha256"
+            printf 'source=%s/%s/commit/%s\n' "$GITHUB_SERVER_URL" "$SOURCE_REPOSITORY" "$SOURCE_SHA"
+            printf 'build=%s/%s/actions/runs/%s/attempts/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } > package/BUILD.txt
+          cd package
+          { printf '%s\0' BUILD.txt; find firmware -type f -print0; } |
+            sort -z | xargs -0 sha256sum > SHA256SUMS
+          python3 -B tools/flash_pair.py --check-only
+          python3 -B tools/link_budget.py --jpeg-bytes 12500
+          python3 -B tools/vga_sweep.py report --help
+          # Each untouched record is valid input with no measured results (exit 1).
+          check_empty_record() {
+            local status=0
+            python3 -B tools/field_report.py "$@" > "$RUNNER_TEMP/field-report.txt" || status=$?
+            test "$status" -eq 1
+            grep -Fq '[INCOMPLETE]' "$RUNNER_TEMP/field-report.txt"
+          }
+          check_empty_record tools/field_record.example.json
+          check_empty_record --recovery tools/field_recovery.example.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panoptes-${{ matrix.mode }}-${{ env.SOURCE_SHA }}
+          path: package/
+          if-no-files-found: error

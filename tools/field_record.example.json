@@ -1,0 +1,17 @@
+{
+  "_units": "时间均为整数毫秒。录像与刷屏计数从录像起点 0 按实际经过时间计时，慢动作素材须换算回拍摄时轴。空值表示未测。",
+  "recording": null,
+  "distance_m": null,
+  "unobstructed": null,
+  "live_scene_confirmed": null,
+  "resolution_px": [null, null],
+  "recording_ms": null,
+  "window_start_ms": null,
+  "_visual": "先固定从 window_start_ms 开始的连续 60000 ms。完整审片后将 visual_review_complete 填为 true。无异常填写 []。有黑屏、冻结或明显花屏时，每段填写 {\"start_ms\": 1234, \"end_ms\": 2345, \"reason\": \"冻结\"}，使用录像绝对时间。",
+  "visual_review_complete": null,
+  "invalid_intervals": null,
+  "_frames": "从接收屏角标 N 读出两个对齐时刻的原始帧数，确认两端点之间接收板持续运行、计数未回绕后填 uninterrupted=true。仅同窗且计数连续时用 end_n 减 start_n。",
+  "lcd_count": {"start_ms": null, "end_ms": null, "start_n": null, "end_n": null, "uninterrupted": null},
+  "_optical": "在高速或慢动作视频同一帧同时读取现场动态秒表和接收屏内的同一秒表。每组填写 {\"reference_ms\": 12345, \"screen_ms\": 12000}，先换算成从同一起点累计的毫秒。",
+  "optical_samples": null
+}
